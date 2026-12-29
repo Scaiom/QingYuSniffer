@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>轻羽嗅探 · 媒体识别与网页解锁</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body class="mode-popup">
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <img class="brand-icon" src="../../icons/icon48.png" alt="轻羽嗅探" />
+        <div class="brand-meta">
+          <div class="brand-title">轻羽嗅探</div>
+          <div id="hostPill" class="host-pill" title="">正在读取当前标签页...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnRescan" class="icon-btn" type="button" title="深度重新扫描当前页（含 Shadow DOM / SVG / Canvas）">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+        <button id="btnSidePanel" class="icon-btn only-popup" type="button" title="停靠为右侧常驻侧边栏（边刷网页边自动抓图抓视频）">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <line x1="15" y1="3" x2="15" y2="21"></line>
+          </svg>
+        </button>
+        <button id="btnSettings" class="icon-btn" type="button" title="解锁增强与插件偏好设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <button id="btnTheme" class="icon-btn" type="button" title="切换曜石暗色 / 陶瓷浅色主题">
+          <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Quick Unlock Control Deck -->
+    <section id="unlockDeck" class="unlock-deck">
+      <div class="unlock-deck-top">
+        <div class="unlock-status">
+          <span class="status-dot"></span>
+          <span class="unlock-label-main">网页解除限制</span>
+          <span id="unlockScopeBadge" class="unlock-scope-badge">未启用</span>
+        </div>
+        <div class="unlock-deck-controls">
+          <button id="btnUnlockExpand" class="text-action unlock-expand-btn" type="button" title="展开或收起解除限制细项">选项 ▾</button>
+          <label class="ios-switch" title="一键开关当前网站的右键、框选与复制解锁">
+            <input id="chkUnlockMaster" type="checkbox" />
+            <span class="ios-slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="unlock-chips">
+        <button class="chip-toggle" data-unlock-key="contextMenu" type="button" title="解除禁止右键菜单">右键</button>
+        <button class="chip-toggle" data-unlock-key="selection" type="button" title="解除禁止文本框选与拖动选中">框选</button>
+        <button class="chip-toggle" data-unlock-key="copy" type="button" title="解除禁止复制、剪切与快捷键">复制</button>
+        <button class="chip-toggle" data-unlock-key="pierceOverlays" type="button" title="穿透覆盖在图片与正文上的透明防盗遮罩层">穿透遮罩</button>
+        <button id="btnGlobalUnlockChip" class="chip-toggle global-chip" type="button" title="对所有网站默认自动启用解锁">全局自动</button>
+      </div>
+    </section>
+
+    <!-- Segmented Navigation -->
+    <div class="seg-wrap">
+      <div class="segmented" role="tablist">
+        <button class="seg-btn active" data-tab="all" type="button">全部 <span class="seg-count" id="cntAll">0</span></button>
+        <button class="seg-btn" data-tab="video" type="button">视频 <span class="seg-count" id="cntVideo">0</span></button>
+        <button class="seg-btn" data-tab="image" type="button">图片 <span class="seg-count" id="cntImage">0</span></button>
+        <button class="seg-btn" data-tab="exotic" type="button">特殊 <span class="seg-count" id="cntExotic">0</span></button>
+        <button class="seg-btn" data-tab="devtools" type="button">百宝箱</button>
+      </div>
+    </div>
+
+    <!-- Filter Toolbar -->
+    <div id="mediaToolbar" class="toolbar">
+      <div class="toolbar-row">
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="searchInput" class="search-input" type="search" placeholder="搜索文件名、AVIF、M3U8、GLB、Lottie、SVGA..." />
+        </div>
+        <select id="sortSelect" class="select-pill" title="排序方式">
+          <option value="time">最新捕获</option>
+          <option value="size">体积优先</option>
+          <option value="res">分辨率优先</option>
+        </select>
+        <button id="btnViewToggle" class="icon-btn" type="button" title="切换网格 / 列表视图">
+          <svg id="viewIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="toolbar-meta">
+        <div class="mini-chips">
+          <button id="chipHideTiny" class="mini-chip on" type="button">隐藏小图标</button>
+          <button id="chipHideSegments" class="mini-chip on" type="button">折叠零碎分片</button>
+          <button id="chipOnlyAsset3d" class="mini-chip" type="button" title="快速筛选 3D 模型与前端动效（GLB/GLTF/Lottie/SVGA/PAG）">3D/动效</button>
+        </div>
+        <div>
+          <button id="btnSelectAll" class="text-action" type="button">全选</button>
+          <button id="btnClearList" class="text-action" type="button">清空</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Persistent Background M3U8 Stream Merge Jobs Dock -->
+    <div id="bgJobsBar" class="bg-jobs-bar" style="display: none;"></div>
+
+    <!-- Main Scroll Content -->
+    <main id="contentArea" class="content-area">
+      <div id="mediaContainer"></div>
+
+      <!-- Toolbox View (Audio Hub, UA Spoofer, Clean Links, Page Editor, Cookie Inspector) -->
+      <div id="devtoolsView" class="devtools-view" style="display: none;">
+        <!-- Sub-Pills Filter for Toolbox -->
+        <div class="toolbox-subpills" role="tablist">
+          <button class="sub-pill active" data-tool-filter="all" type="button">全部工具</button>
+          <button class="sub-pill" data-tool-filter="audio" type="button">内录·音效</button>
+          <button class="sub-pill" data-tool-filter="linkua" type="button">UA·外链</button>
+          <button class="sub-pill" data-tool-filter="editor" type="button">改字·CK</button>
+        </div>
+
+        <!-- Card A: Pure Digital Tab Recorder + 600% Audio Booster & 3-Band EQ -->
+        <div class="settings-card tool-card" data-tool-group="audio">
+          <div class="card-head-row">
+            <div class="settings-card-title">🎙 标签页纯数字内录 & 🔊 音量放大器</div>
+            <span id="audioStatusBadge" class="tiny-pill">待机</span>
+          </div>
+
+          <div id="recIdleRow" class="dt-btn-row">
+            <button id="btnRecAudio" class="btn btn-primary btn-grow" type="button" title="直接采集当前标签页纯数字音频流，无麦克风杂音">🎙 仅录音频</button>
+            <button id="btnRecVideo" class="btn btn-stream btn-grow" type="button" title="采集当前标签页高清画面与纯数字音频并同步导出">🎬 音画同步录制</button>
+          </div>
+
+          <div id="recActiveBar" class="rec-active-bar" style="display: none;">
+            <div class="rec-live-meta">
+              <span class="rec-dot"></span>
+              <span id="recModeLabel" class="rec-mode-label">录制中</span>
+              <span id="recTimer" class="rec-timer">00:00</span>
+              <span id="recSizeBadge" class="tiny-pill">0 KB</span>
+            </div>
+            <button id="btnRecStop" class="btn btn-danger" type="button">⏹ 停止并保存</button>
+          </div>
+
+          <div class="audio-divider"></div>
+
+          <div class="gain-header">
+            <div class="setting-name">独立音量放大（0%–600%）</div>
+            <div class="gain-header-right">
+              <span id="gainValueBadge" class="gain-badge gain-normal">100%</span>
+              <button id="btnAudioReset" class="text-action" type="button" title="恢复 100% 音量与原声平衡 EQ">恢复原声</button>
+            </div>
+          </div>
+
+          <div class="gain-slider-wrap">
+            <input id="rngGain" class="pro-range gain-range" type="range" min="0" max="600" step="5" value="100" />
+            <div class="range-ticks">
+              <span>0%</span>
+              <span>100%</span>
+              <span>300%</span>
+              <span class="tick-warn">450%</span>
+              <span class="tick-danger">600%</span>
+            </div>
+          </div>
+          <div id="gainWarnHint" class="gain-warn-hint" style="display: none;">⚡ 高增益模式：已启用防破音限幅压缩器保护扬声器</div>
+
+          <div class="eq-section">
+            <div class="eq-label-row">
+              <span class="form-label">场景均衡器预设（EQ）</span>
+            </div>
+            <div id="eqPresetChips" class="eq-chips"></div>
+            <div class="eq-bands-grid">
+              <div class="eq-band-row">
+                <span class="eq-band-name">低音</span>
+                <input id="rngEqBass" class="pro-range eq-range" type="range" min="-12" max="12" step="0.5" value="0" />
+                <span id="valEqBass" class="eq-band-val">0 dB</span>
+              </div>
+              <div class="eq-band-row">
+                <span class="eq-band-name">中频</span>
+                <input id="rngEqMid" class="pro-range eq-range" type="range" min="-12" max="12" step="0.5" value="0" />
+                <span id="valEqMid" class="eq-band-val">0 dB</span>
+              </div>
+              <div class="eq-band-row">
+                <span class="eq-band-name">高音</span>
+                <input id="rngEqTreble" class="pro-range eq-range" type="range" min="-12" max="12" step="0.5" value="0" />
+                <span id="valEqTreble" class="eq-band-val">0 dB</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card B: Single-Tab UA Spoofer -->
+        <div class="settings-card tool-card" data-tool-group="linkua">
+          <div class="card-head-row">
+            <div class="settings-card-title">📱 单标签 UA 伪装（隔离不影响其他标签）</div>
+            <span id="uaActiveBadge" class="tiny-pill">原生浏览器</span>
+          </div>
+          <div id="uaPresetGrid" class="ua-preset-grid"></div>
+          <div class="setting-row ua-reload-row">
+            <div class="setting-text">
+              <div class="setting-name">切换后自动刷新页面</div>
+              <div class="setting-hint">让服务端 HTTP User-Agent 与页面 navigator 同步生效</div>
+            </div>
+            <label class="ios-switch">
+              <input id="chkUaAutoReload" type="checkbox" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div id="uaCurrentPreview" class="mono-preview-line" title="">当前使用浏览器原生标识</div>
+        </div>
+
+        <!-- Card C: External Redirect Auto-Bypass & Tracking Param Cleaner -->
+        <div class="settings-card tool-card" data-tool-group="linkua">
+          <div class="card-head-row">
+            <div class="settings-card-title">🔗 外链中转直达 & 清爽链接净化</div>
+            <span id="cleanUrlStatusBadge" class="tiny-pill">检测中</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">外链中转页自动直达</div>
+              <div class="setting-hint">自动跳过知乎 / CSDN / 微博 / 掘金 / QQ / 微信等跳转确认页</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optAutoBypassRedirects" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">复制网页网址自动去追踪</div>
+              <div class="setting-hint">选中并复制单个网址时自动剥离 utm / spm 等追踪参数</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optAutoCleanCopiedLinks" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="clean-url-box">
+            <div id="cleanUrlOutput" class="clean-url-text">正在解析当前页面地址...</div>
+            <div id="cleanUrlRemovedChips" class="removed-param-chips"></div>
+          </div>
+          <div class="dt-btn-row">
+            <button id="btnCopyCleanPageUrl" class="btn btn-primary btn-grow" type="button">✨ 复制当前页清爽链接</button>
+          </div>
+        </div>
+
+        <!-- Card D1: Page Text Editor (v1.1.0 preserved) -->
+        <div class="settings-card tool-card" data-tool-group="editor">
+          <div class="card-head-row">
+            <div class="settings-card-title">✏️ 网页文字魔术师（免 F12 改字）</div>
+            <span id="editorEditBadge" class="tiny-pill">未修改</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">自由改字模式</div>
+              <div class="setting-hint">开启后直接点击网页任意标题、数字或正文即可敲键盘改字</div>
+            </div>
+            <label class="ios-switch">
+              <input id="chkDesignMode" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="dt-btn-row">
+            <button id="btnPickElement" class="btn btn-primary btn-grow" type="button">🎯 精准拾取元素改字 / 隐藏</button>
+            <button id="btnRestoreText" class="btn" type="button">↩ 还原网页</button>
+          </div>
+          <div class="replace-row">
+            <input id="inpFindText" class="search-input dt-input" type="text" placeholder="查找文字..." />
+            <input id="inpReplaceText" class="search-input dt-input" type="text" placeholder="替换为..." />
+            <button id="btnFindReplace" class="btn" type="button">替换</button>
+          </div>
+        </div>
+
+        <!-- Card D2: Full Cookie Inspector (v1.1.0 preserved) -->
+        <div class="settings-card tool-card" data-tool-group="editor">
+          <div class="card-head-row">
+            <div class="settings-card-title">🍪 Cookie 百宝箱（含 HttpOnly）</div>
+            <div class="card-head-right">
+              <span id="cookieCountBadge" class="tiny-pill">0 条</span>
+              <button id="btnRefreshCookies" class="text-action" type="button" title="刷新 Cookie 列表">刷新</button>
+            </div>
+          </div>
+          <div class="dt-btn-row">
+            <button id="btnCopyCookieHeader" class="btn btn-primary btn-grow" type="button">复制 Cookie 字符串</button>
+            <button id="btnCopyCookieJson" class="btn" type="button">复制 JSON</button>
+            <button id="btnImportCookie" class="btn" type="button">导入 / 新增</button>
+          </div>
+          <div class="toolbar-row">
+            <div class="search-box">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input id="cookieSearchInput" class="search-input" type="search" placeholder="搜索 session、token、a1、SESSDATA..." />
+            </div>
+          </div>
+          <div class="mini-chips">
+            <button class="mini-chip on" data-ck-filter="all" type="button">全部</button>
+            <button class="mini-chip" data-ck-filter="auth" type="button">仅核心登录</button>
+            <button class="mini-chip" data-ck-filter="httponly" type="button">仅 HttpOnly</button>
+          </div>
+          <div id="cookieList" class="cookie-list"></div>
+        </div>
+      </div>
+
+      <!-- Settings View -->
+      <div id="settingsView" class="settings-view" style="display: none;">
+        <!-- Smart Download Directory & Naming Template Card -->
+        <div class="settings-card">
+          <div class="card-head-row">
+            <div class="settings-card-title">📁 智能下载目录与命名模板</div>
+            <button id="btnResetDownloadTemplate" class="text-action" type="button" title="恢复默认智能目录模板">恢复默认</button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">自动按站点与页面分目录保存</div>
+              <div class="setting-hint">开启后下载媒体及内录文件将自动整理进下载文件夹下的子目录</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optUseSmartDownloadPath" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div id="smartDownloadConfigWrap" class="smart-dl-config">
+            <div class="form-field">
+              <label class="form-label" for="inpDownloadTemplate">命名模板（支持 / 创建子文件夹）</label>
+              <input id="inpDownloadTemplate" class="search-input dt-input mono-input" type="text" placeholder="轻羽嗅探/{域名}/{页面标题}/{序号}_{宽}x{高}.{ext}" />
+            </div>
+            <div class="form-field">
+              <span class="form-label">精选预设模板</span>
+              <div id="dlPresetChips" class="dl-preset-chips"></div>
+            </div>
+            <div class="form-field">
+              <span class="form-label">点击插入占位符</span>
+              <div id="dlPlaceholderChips" class="dl-placeholder-chips"></div>
+            </div>
+            <div class="dl-preview-box">
+              <div class="dl-preview-label">实时路径预览</div>
+              <div id="dlTemplatePreview" class="dl-preview-path"></div>
+            </div>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-title">解锁增强引擎</div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">净化剪贴板版权尾巴</div>
+              <div class="setting-hint">复制文字时阻止网页塞入“来源/版权声明”等附带文本</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optCleanClipboard" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">强力防劫持模式（Prototype 拦截）</div>
+              <div class="setting-hint">拦截顽固网站动态绑定的禁复制/禁右键事件（开启后刷新生效更彻底）</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optAggressive" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">所有网站默认自动解锁</div>
+              <div class="setting-hint">对未单独配置的网站统一自动开启右键/框选/复制解锁</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optGlobalUnlock" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-title">交互与捕获偏好</div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">点击图标默认打开全高侧边栏</div>
+              <div class="setting-hint">撑满浏览器整屏高度且切换网页不关闭（关闭则恢复 600px 气泡弹窗）</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optOpenSidePanelOnClick" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">网页右侧半露悬浮球 / 微胶囊</div>
+              <div class="setting-hint">默认在屏幕最右边收起为半露小黑球，点击才展开显示数量与快捷解锁</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optFloatCapsule" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">图片/视频悬停快捷下载条</div>
+              <div class="setting-hint">鼠标移到大图或视频上时浮现「下载 / 转PNG」快捷小药丸</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optHoverDownload" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">过滤小图标像素阈值</div>
+              <div class="setting-hint">开启“隐藏小图标”时过滤宽或高均小于该尺寸的杂图</div>
+            </div>
+            <select id="optTinyThreshold" class="select-pill">
+              <option value="32">32 px</option>
+              <option value="64">64 px</option>
+              <option value="128">128 px</option>
+              <option value="200">200 px</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-title">已保存的站点独立规则</div>
+          <div id="siteRulesList" class="site-rule-list"></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-title">快捷键盘组合</div>
+          <div class="setting-row">
+            <div class="setting-name">切换当前网页解锁</div>
+            <span class="kbd">Alt + Shift + U</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-name">打开常驻侧边栏</div>
+            <span class="kbd">Alt + Shift + S</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Batch Action Floating Dock -->
+    <div id="batchDock" class="batch-dock">
+      <div id="batchInfo" class="batch-info">已选 0 项</div>
+      <div class="batch-actions">
+        <button id="btnBatchDownload" class="btn btn-primary" type="button">批量下载</button>
+        <button id="btnBatchPng" class="btn" type="button">批量转PNG</button>
+        <button id="btnBatchCopy" class="btn" type="button">复制链接</button>
+        <button id="btnBatchCancel" class="btn" type="button">取消</button>
+      </div>
+    </div>
+
+    <!-- Lightbox Preview Modal -->
+    <div id="lightboxModal" class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div id="lbTitle" class="modal-title">媒体预览</div>
+          <button id="lbClose" class="icon-btn" type="button" title="关闭">✕</button>
+        </div>
+        <div class="modal-body">
+          <div id="lbStage" class="preview-stage"></div>
+          <div id="lbMetaGrid" class="meta-grid"></div>
+          <div id="lbUrlBox" class="url-box"></div>
+        </div>
+        <div id="lbFooter" class="modal-foot"></div>
+      </div>
+    </div>
+
+    <!-- M3U8 Stream Resolver & Merger Modal -->
+    <div id="m3u8Modal" class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div class="modal-title">HLS 流媒体解析与合并下载</div>
+          <button id="m3u8Close" class="icon-btn" type="button" title="关闭">✕</button>
+        </div>
+        <div id="m3u8Body" class="modal-body"></div>
+        <div id="m3u8Footer" class="modal-foot"></div>
+      </div>
+    </div>
+
+    <!-- Cookie Edit / Batch Import Modal -->
+    <div id="cookieModal" class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div id="cookieModalTitle" class="modal-title">编辑 Cookie</div>
+          <button id="cookieModalClose" class="icon-btn" type="button" title="关闭">✕</button>
+        </div>
+        <div id="cookieModalBody" class="modal-body"></div>
+        <div id="cookieModalFooter" class="modal-foot"></div>
+      </div>
+    </div>
+
+    <div id="toastBanner" class="toast-banner"></div>
+  </div>
+
+  <script src="../shared/formats.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="../shared/download_path.js"></script>
+  <script src="../shared/audio_protocol.js"></script>
+  <script src="../shared/url_cleaner.js"></script>
+  <script src="../shared/ua_presets.js"></script>
+  <script src="image_converter.js"></script>
+  <script src="m3u8_downloader.js"></script>
+  <script src="asset_previewer.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

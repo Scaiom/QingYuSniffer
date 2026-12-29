@@ -1,0 +1,21 @@
+# Build outputs & signing keys
+dist/
+dist/*.pem
+*.pem
+*.key
+*私钥*
+*.crx
+*.zip
+
+# Local env & IDE
+.env
+.env.*
+.vscode/
+.idea/
+*.log
+
+# OS & Python artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

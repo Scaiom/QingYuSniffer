@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>轻羽嗅探 · 全功能本地测试游乐场</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 32px 24px 80px;
+      background: #08090e;
+      background-image: radial-gradient(circle at 15% 0%, rgba(10,132,255,0.18), transparent 45%),
+                        radial-gradient(circle at 85% 10%, rgba(94,92,230,0.16), transparent 42%);
+      color: #f5f5f7;
+    }
+    .container { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+    .hero {
+      padding: 24px;
+      border-radius: 18px;
+      background: rgba(24, 24, 32, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(18px);
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 24px; }
+    .hero p { margin: 0; color: rgba(245, 245, 247, 0.72); font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+    .card {
+      padding: 18px;
+      border-radius: 16px;
+      background: rgba(20, 20, 28, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card h2 { margin: 0; font-size: 15px; color: #64b5ff; }
+    .locked-box {
+      padding: 14px;
+      border-radius: 12px;
+      background: rgba(255, 69, 58, 0.12);
+      border: 1px dashed rgba(255, 69, 58, 0.5);
+      user-select: none;
+      -webkit-user-select: none;
+      line-height: 1.65;
+      font-size: 13.5px;
+    }
+    .shield-wrap {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      height: 170px;
+      background: #14141c;
+    }
+    .shield-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .anti-theft-shield {
+      position: absolute;
+      inset: 0;
+      z-index: 9;
+      background: rgba(0, 0, 0, 0);
+      cursor: not-allowed;
+    }
+    .css-bg-demo {
+      height: 140px;
+      border-radius: 12px;
+      background-size: cover;
+      background-position: center;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    canvas { width: 100%; height: 160px; border-radius: 12px; display: block; }
+    .hint { font-size: 12px; color: rgba(245,245,247,0.58); }
+    .status-log {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.06);
+      color: #30d158;
+    }
+  </style>
+</head>
+<body oncontextmenu="return false;" onselectstart="return false;" oncopy="return false;">
+  <div class="container">
+    <section class="hero">
+      <h1>轻羽嗅探 · 全功能测试游乐场</h1>
+      <p>本页面故意设置了<strong>禁止右键、禁止框选、禁止复制、复制强制塞入版权小尾巴、图片透明防盗遮罩</strong>，并内嵌了 <strong>SVG / Canvas / Blob / Data URL / Shadow DOM / CSS 背景图</strong> 等多种特殊媒体格式。打开插件开关即可立竿见影验证全部能力。</p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. 多重禁用复制 / 框选 / 右键测试区</h2>
+        <div id="lockedArticle" class="locked-box">
+          这段文字同时被 CSS <code>user-select: none</code>、内联 <code>oncontextmenu/onselectstart/oncopy</code> 以及 JS 事件拦截器严密锁死，并且复制时原网页会试图强行追加“禁止转载版权尾巴”。<br /><br />
+          请点击插件的「网页解除限制」开关（或按 <strong>Alt + Shift + U</strong>），再尝试框选、右键与 Ctrl+C 复制粘贴测试！
+        </div>
+        <div id="eventLog" class="status-log">等待测试交互...</div>
+      </section>
+
+      <section class="card">
+        <h2>2. 透明防盗遮罩覆盖图片测试</h2>
+        <div class="shield-wrap">
+          <img id="blobImg" alt="Blob 动态生成高清渐变图" />
+          <div class="anti-theft-shield" title="我是盖在图片上的透明防盗遮罩层"></div>
+        </div>
+        <div class="hint">此图片由 <code>URL.createObjectURL(Blob)</code> 生成，且上方盖了一层透明防盗 div。开启插件「穿透遮罩」即可击穿遮罩层！</div>
+      </section>
+
+      <section class="card">
+        <h2>3. 内联矢量 SVG 捕获 + 一键转 PNG</h2>
+        <svg id="demoSvg" viewBox="0 0 360 170" width="360" height="170" xmlns="http://www.w3.org/2000/svg" aria-label="极光矢量徽章">
+          <defs>
+            <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#0a84ff"/>
+              <stop offset="55%" stop-color="#5e5ce6"/>
+              <stop offset="100%" stop-color="#ff375f"/>
+            </linearGradient>
+          </defs>
+          <rect width="360" height="170" rx="18" fill="#10121b"/>
+          <circle cx="96" cy="85" r="46" fill="url(#g1)" opacity="0.92"/>
+          <polygon points="84,65 84,105 118,85" fill="#ffffff"/>
+          <text x="160" y="80" fill="#f5f5f7" font-size="22" font-weight="700" font-family="sans-serif">SVG Vector</text>
+          <text x="160" y="106" fill="#9ea3b8" font-size="13" font-family="monospace">可导出原 SVG 或转 PNG</text>
+        </svg>
+        <div class="hint">插件会自动识别内联 SVG，支持直接保存 <code>.svg</code> 或无损光栅化为高分辨率 <code>.png</code>。</div>
+      </section>
+
+      <section class="card">
+        <h2>4. Canvas 防盗渲染图捕获</h2>
+        <canvas id="demoCanvas" width="640" height="320" aria-label="Canvas 动态星云渲染图"></canvas>
+        <div class="hint">许多漫画站与文档站用 Canvas 绘制图片来防止另存为，插件会自动抓出画布图像并支持一键保存。</div>
+      </section>
+
+      <section class="card">
+        <h2>5. CSS 背景图 + Shadow DOM 穿透测试</h2>
+        <div id="cssBgDemo" class="css-bg-demo"></div>
+        <div id="shadowHost"></div>
+        <div class="hint">包含通过 <code>background-image: url(...)</code> 隐藏的图片以及藏在 <code>ShadowRoot</code> 内部的图片。</div>
+      </section>
+
+      <section class="card">
+        <h2>6. Blob 动态视频源测试</h2>
+        <video id="demoVideo" controls muted playsinline style="width:100%;height:150px;border-radius:12px;background:#000;"></video>
+        <div class="hint">通过页面 <code>canvas.captureStream()</code> 录制一段真实 WebM <code>blob:</code> 视频，用来验证主世界 Blob Hook 与视频识别。</div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const log = (t) => { document.getElementById('eventLog').textContent = t; };
+
+    // Hostile restriction listeners (to verify unlocker defeats them cleanly)
+    document.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      log('原网页拦截了右键菜单！请开启轻羽嗅探解除限制。');
+    });
+    document.addEventListener('selectstart', (e) => {
+      e.preventDefault();
+      log('原网页拦截了文本框选！请开启轻羽嗅探解除限制。');
+    });
+    document.addEventListener('copy', (e) => {
+      e.preventDefault();
+      if (e.clipboardData) {
+        e.clipboardData.setData('text/plain', '【禁止复制！来自原网页的强行篡改版权尾巴】');
+      }
+      log('原网页劫持了复制并塞入了版权尾巴！开启插件解锁后即可纯净复制。');
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && ['c', 'a', 's'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        log(`原网页拦截了快捷键 Ctrl+${e.key.toUpperCase()}！`);
+      }
+    });
+
+    // Draw Canvas artwork
+    const canvas = document.getElementById('demoCanvas');
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 640, 320);
+    grad.addColorStop(0, '#071126');
+    grad.addColorStop(0.5, '#1b1745');
+    grad.addColorStop(1, '#311235');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 640, 320);
+    for (let i = 0; i < 42; i++) {
+      ctx.beginPath();
+      ctx.arc((i * 73) % 640, (i * 41) % 320, 4 + (i % 18), 0, Math.PI * 2);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(10,132,255,0.28)' : 'rgba(255,55,95,0.24)';
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('CANVAS CAPTURE DEMO', 110, 168);
+    ctx.font = '18px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fillText('640 x 320 · Protected Canvas Layer', 142, 206);
+
+    // Create a Blob image from an offscreen canvas
+    const c2 = document.createElement('canvas');
+    c2.width = 480; c2.height = 260;
+    const x2 = c2.getContext('2d');
+    const g2 = x2.createLinearGradient(0, 0, 480, 260);
+    g2.addColorStop(0, '#0071e3');
+    g2.addColorStop(1, '#30d158');
+    x2.fillStyle = g2;
+    x2.fillRect(0, 0, 480, 260);
+    x2.fillStyle = '#fff';
+    x2.font = 'bold 28px sans-serif';
+    x2.fillText('BLOB IMAGE + SHIELD', 82, 138);
+    c2.toBlob((blob) => {
+      if (blob) {
+        const blobUrl = URL.createObjectURL(blob);
+        document.getElementById('blobImg').src = blobUrl;
+      }
+    }, 'image/webp', 0.92);
+
+    // CSS Background Data URL Image
+    const bgSvg = encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="180"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff9f0a"/><stop offset="100%" stop-color="#ff375f"/></linearGradient></defs><rect width="420" height="180" fill="url(#a)"/><text x="50%" y="54%" text-anchor="middle" fill="#fff" font-size="24" font-family="sans-serif" font-weight="700">CSS Background Image</text></svg>'
+    );
+    document.getElementById('cssBgDemo').style.backgroundImage = `url("data:image/svg+xml;charset=utf-8,${bgSvg}")`;
+
+    // Shadow DOM hidden image
+    const shadowHost = document.getElementById('shadowHost');
+    const sr = shadowHost.attachShadow({ mode: 'open' });
+    const shadowSvg = encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="380" height="110"><rect width="380" height="110" rx="12" fill="#182235"/><text x="50%" y="58%" text-anchor="middle" fill="#64d2ff" font-size="20" font-family="sans-serif" font-weight="700">Shadow DOM Hidden Image</text></svg>'
+    );
+    sr.innerHTML = `<img src="data:image/svg+xml;charset=utf-8,${shadowSvg}" alt="Shadow DOM 内部图片" style="width:100%;border-radius:10px;display:block;" />`;
+
+    // Generate a real short WebM blob video via MediaRecorder for live video hook testing
+    try {
+      if (canvas.captureStream && typeof MediaRecorder !== 'undefined') {
+        const stream = canvas.captureStream(15);
+        const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
+        const rec = new MediaRecorder(stream, { mimeType: mime });
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = () => {
+          const vBlob = new Blob(chunks, { type: 'video/webm' });
+          const vUrl = URL.createObjectURL(vBlob);
+          const videoEl = document.getElementById('demoVideo');
+          videoEl.src = vUrl;
+        };
+        rec.start();
+        setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 900);
+      }
+    } catch {}
+  </script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+{
+  "manifest_version": 3,
+  "name": "轻羽嗅探 — 网页媒体识别与解除限制",
+  "short_name": "轻羽嗅探",
+  "version": "1.2.9",
+  "description": "自动识别网页视频/图片/流媒体与 3D/动效资产（GLB/GLTF/Lottie/SVGA/PAG），支持智能分目录下载、标签页纯数字内录与 600% 音量/EQ、外链直达去追踪、单标签 UA 伪装、一键解除限制、免 F12 改字与全量 Cookie 管理。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "webRequest",
+    "downloads",
+    "scripting",
+    "contextMenus",
+    "sidePanel",
+    "cookies",
+    "tabCapture",
+    "offscreen",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "src/background/service_worker.js"
+  },
+  "action": {
+    "default_popup": "src/ui/panel.html?mode=popup",
+    "default_title": "轻羽嗅探 · 媒体识别与网页解锁",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "src/ui/panel.html?mode=sidepanel"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": [
+        "src/content/ua_spoof_main.js",
+        "src/content/main_world_hook.js"
+      ]
+    },
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "js": [
+        "src/shared/formats.js",
+        "src/shared/storage.js",
+        "src/shared/url_cleaner.js",
+        "src/content/link_guardian.js",
+        "src/content/unlocker.js",
+        "src/content/media_scanner.js"
+      ]
+    },
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": false,
+      "run_at": "document_idle",
+      "js": [
+        "src/content/float_widget.js",
+        "src/content/page_editor.js"
+      ]
+    }
+  ],
+  "commands": {
+    "toggle-unlock": {
+      "suggested_key": {
+        "default": "Alt+Shift+U"
+      },
+      "description": "一键开启或关闭当前网页的解除限制（右键/框选/复制）"
+    },
+    "open-sidepanel": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "打开轻羽嗅探常驻侧边栏"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; media-src * blob: data:; img-src * blob: data:;"
+  }
+}
