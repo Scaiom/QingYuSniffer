@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "轻羽嗅探 — 网页媒体识别与解除限制",
   "short_name": "轻羽嗅探",
-  "version": "1.2.9",
+  "version": "1.2.10",
   "description": "自动识别网页视频/图片/流媒体与 3D/动效资产（GLB/GLTF/Lottie/SVGA/PAG），支持智能分目录下载、标签页纯数字内录与 600% 音量/EQ、外链直达去追踪、单标签 UA 伪装、一键解除限制、免 F12 改字与全量 Cookie 管理。",
   "icons": {
     "16": "icons/icon16.png",

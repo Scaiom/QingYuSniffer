@@ -24,6 +24,7 @@
     siteRules: {}, // { [hostname]: UnlockRule }
     showFloatCapsule: true,
     showHoverDownload: true,
+    hoverAutoplayVideo: true,
     openSidePanelOnClick: true,
     hideTinyImages: true,
     tinyThreshold: 64,

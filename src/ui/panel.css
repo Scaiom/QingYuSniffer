@@ -537,11 +537,190 @@ html[data-theme="light"] .mini-chip.on {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s var(--ease-out-expo);
+  transition: transform 0.3s var(--ease-out-expo), opacity 0.18s ease;
 }
 
 .media-card:hover .card-thumb img {
   transform: scale(1.03);
+}
+
+.card-thumb .thumb-poster-img {
+  position: relative;
+  z-index: 1;
+}
+
+.card-thumb .card-preview-video,
+.row-thumb .card-preview-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: #0c0c12;
+  transition: opacity 0.16s ease;
+}
+
+.media-card.has-video-frame .card-preview-video,
+.media-card.is-hover-playing .card-preview-video,
+.media-row.has-video-frame .card-preview-video,
+.media-row.is-hover-playing .card-preview-video {
+  opacity: 1;
+  z-index: 2;
+}
+
+/* Keep static poster visible underneath while video buffers so hover never flashes black */
+.media-card.has-poster-img:not(.is-hover-playing) .card-preview-video,
+.media-row.has-poster-img:not(.is-hover-playing) .card-preview-video {
+  opacity: 0;
+  z-index: 0;
+}
+
+.media-card.is-hover-playing .card-preview-video,
+.media-row.is-hover-playing .card-preview-video {
+  opacity: 1;
+  z-index: 2;
+}
+
+.media-card.has-video-frame .thumb-placeholder,
+.media-card.is-hover-playing .thumb-placeholder,
+.media-row.has-video-frame .thumb-placeholder-mini,
+.media-row.is-hover-playing .thumb-placeholder-mini {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.card-thumb.is-loading-cover::before,
+.row-thumb.is-loading-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.02) 25%,
+    rgba(10, 132, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.02) 75%
+  );
+  background-size: 220% 100%;
+  animation: luminaShimmer 1.15s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+@keyframes luminaShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.thumb-mute-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(12, 12, 18, 0.72);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 4;
+  opacity: 0;
+  transform: scale(0.88);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+
+.media-card.is-hover-playing .thumb-mute-btn {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.thumb-mute-btn:hover {
+  background: rgba(10, 132, 255, 0.88);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.thumb-loading-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(10, 132, 255, 0.82);
+  backdrop-filter: blur(8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.thumb-loading-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: luminaSpin 0.6s linear infinite;
+}
+
+.media-card.is-hover-loading:not(.is-hover-playing) .thumb-loading-badge {
+  opacity: 1;
+}
+
+.thumb-live-pill {
+  position: absolute;
+  top: 7px;
+  left: 33px;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  color: #fff;
+  background: rgba(48, 209, 88, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(8px);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.thumb-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.media-card.is-hover-playing .thumb-progress,
+.media-row.is-hover-playing .thumb-progress {
+  opacity: 1;
+}
+
+.thumb-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #0a84ff, #5ac8fa);
+  transition: width 0.12s linear;
 }
 
 .thumb-placeholder {
@@ -585,7 +764,7 @@ html[data-theme="light"] .mini-chip.on {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  z-index: 2;
+  z-index: 4;
   color: #fff;
   transition: all 0.16s ease;
 }
@@ -609,6 +788,7 @@ html[data-theme="light"] .mini-chip.on {
   color: #f5f5f7;
   border: 1px solid rgba(255, 255, 255, 0.16);
   letter-spacing: 0.02em;
+  z-index: 4;
 }
 
 .fmt-badge.fmt-video { background: rgba(10, 132, 255, 0.85); border-color: rgba(255, 255, 255, 0.24); }
@@ -629,6 +809,7 @@ html[data-theme="light"] .mini-chip.on {
   background: rgba(12, 12, 18, 0.72);
   backdrop-filter: blur(10px);
   color: rgba(255, 255, 255, 0.9);
+  z-index: 4;
 }
 
 .play-overlay {
@@ -644,6 +825,17 @@ html[data-theme="light"] .mini-chip.on {
   justify-content: center;
   color: #fff;
   pointer-events: none;
+  z-index: 3;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.media-card.is-hover-playing .play-overlay {
+  opacity: 0;
+  transform: scale(0.82);
+}
+
+.media-card.has-video-frame:not(.is-hover-playing) .play-overlay {
+  opacity: 0.84;
 }
 
 .card-body {

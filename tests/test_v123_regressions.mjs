@@ -1045,4 +1045,225 @@ console.log('\n=== 8. Testing OPFS disk-streaming M3U8 merge, transient retry & 
 }
 console.log('OPFS disk-streaming M3U8 merge, transient retry & Offscreen BG job assertions: OK');
 
-console.log('\nALL v1.2.9 REGRESSION TESTS PASSED (100%)!');
+// ============================================================================
+// 9. v1.2.10: Panel Preview Anti-Hotlink DNR, Hover Video Autoplay & Blob Download
+// ============================================================================
+console.log('\n=== 9. Testing v1.2.10 preview DNR rules, hover autoplay & Blob hover download ===');
+
+{
+  assert.equal(storage.DEFAULT_SETTINGS.hoverAutoplayVideo, true, 'hoverAutoplayVideo must default to true');
+  assert.equal(storage.DEFAULT_SETTINGS.showHoverDownload, true, 'showHoverDownload must default to true');
+
+  const dnrRules = new Map();
+  let messageListener = null;
+  let storedSettings = null;
+  const tabMessages = [];
+  const downloadCalls = [];
+
+  const chromeMock = {
+    runtime: {
+      id: 'test-ext-id',
+      getURL: (p) => `chrome-extension://test-ext-id/${p}`,
+      onMessage: { addListener: (fn) => { messageListener = fn; } },
+      onInstalled: { addListener: () => {} },
+      onStartup: { addListener: () => {} },
+      sendMessage: async (msg) => {
+        if (msg && msg.type === audioProtocol.MSG.OFFSCREEN_FETCH_TO_BLOB) {
+          return { ok: true, blobUrl: 'blob:chrome-extension://test-ext-id/vid-1', mime: 'video/mp4', size: 9400000 };
+        }
+        return { ok: true };
+      }
+    },
+    storage: {
+      local: {
+        get: async () => (storedSettings ? { [storage.STORAGE_KEY]: storedSettings } : {}),
+        set: async (obj) => {
+          if (obj && obj[storage.STORAGE_KEY]) storedSettings = obj[storage.STORAGE_KEY];
+        }
+      },
+      session: {
+        get: async () => ({}),
+        set: async () => {},
+        remove: async () => {}
+      }
+    },
+    webRequest: { onHeadersReceived: { addListener: () => {} } },
+    tabs: {
+      onUpdated: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
+      onActivated: { addListener: () => {} },
+      get: async (id) => ({ id, url: 'https://www.douyin.com/', title: '抖音测试' }),
+      sendMessage: async (tabId, msg) => {
+        tabMessages.push({ tabId, msg });
+      },
+      query: async () => [{ id: 77, url: 'https://www.douyin.com/', title: '抖音测试' }]
+    },
+    action: {
+      setBadgeText: async () => {},
+      setBadgeBackgroundColor: async () => {},
+      setBadgeTextColor: async () => {}
+    },
+    contextMenus: {
+      removeAll: (cb) => cb && cb(),
+      create: () => {},
+      onClicked: { addListener: () => {} }
+    },
+    commands: { onCommand: { addListener: () => {} } },
+    downloads: {
+      onChanged: { addListener: () => {} },
+      onDeterminingFilename: { addListener: () => {} },
+      download: (opts, cb) => {
+        const id = 800 + downloadCalls.length;
+        downloadCalls.push({ id, opts });
+        if (cb) cb(id);
+      }
+    },
+    offscreen: {
+      hasDocument: async () => true,
+      createDocument: async () => {}
+    },
+    sidePanel: { setPanelBehavior: async () => {} },
+    cookies: { getAll: async () => [] },
+    declarativeNetRequest: {
+      getSessionRules: async () => Array.from(dnrRules.values()),
+      updateSessionRules: async ({ removeRuleIds = [], addRules = [] }) => {
+        for (const id of removeRuleIds) dnrRules.delete(id);
+        for (const r of addRules) dnrRules.set(r.id, r);
+      }
+    }
+  };
+
+  const swCode = fs.readFileSync(path.join(rootDir, 'src/background/service_worker.js'), 'utf8');
+  const storageCode = fs.readFileSync(path.join(rootDir, 'src/shared/storage.js'), 'utf8');
+  const swSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+    setTimeout,
+    clearTimeout,
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => 'video/mp4' }, arrayBuffer: async () => new ArrayBuffer(16) }),
+    chrome: chromeMock,
+    importScripts: () => {},
+    LuminaFormats: formats,
+    LuminaStorage: storage,
+    LuminaDownloadPath: downloadPath,
+    LuminaAudioProtocol: audioProtocol,
+    LuminaUrlCleaner: urlCleaner,
+    LuminaUaPresets: uaPresets
+  };
+  swSandbox.globalThis = swSandbox;
+  swSandbox.self = swSandbox;
+  vm.createContext(swSandbox);
+  vm.runInContext(storageCode, swSandbox, { filename: 'storage.js' });
+  vm.runInContext(swCode, swSandbox, { filename: 'service_worker.js' });
+
+  const uiSender = { id: 'test-ext-id', url: 'chrome-extension://test-ext-id/src/ui/panel.html?mode=sidepanel' };
+  const contentSender = { id: 'test-ext-id', tab: { id: 77, url: 'https://www.douyin.com/', title: '抖音测试' }, url: 'https://www.douyin.com/' };
+
+  // 9a. SYNC_PREVIEW_REFERER_RULES must be privileged (denied to content scripts)
+  const deniedSync = await new Promise((resolve) => {
+    messageListener(
+      { type: 'SYNC_PREVIEW_REFERER_RULES', tabUrl: 'https://www.douyin.com/', urls: ['https://v26-web-prime.douyinvod.com/a.mp4'] },
+      contentSender,
+      resolve
+    );
+  });
+  assert.equal(deniedSync.ok, false, 'Content scripts must not install preview DNR rules');
+
+  // 9b. Privileged UI installs preview DNR rules scoped strictly to tabIds: [-1] with Referer + Origin removal
+  const syncRes = await new Promise((resolve) => {
+    messageListener(
+      {
+        type: 'SYNC_PREVIEW_REFERER_RULES',
+        tabUrl: 'https://www.douyin.com/discover',
+        urls: [
+          'https://v26-web-prime.douyinvod.com/video/1.mp4',
+          'https://v26-web-prime.douyinvod.com/video/2.mp4',
+          'https://p3-sign.douyinpic.com/cover.webp'
+        ]
+      },
+      uiSender,
+      resolve
+    );
+  });
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.count, 2, 'Should deduplicate preview DNR rules per unique media origin');
+  assert.equal(dnrRules.size, 2);
+  for (const rule of dnrRules.values()) {
+    assert.ok(rule.id >= 90000 && rule.id <= 90999, 'Preview DNR rule IDs must stay in 90000..90999');
+    assert.deepEqual(Array.from(rule.condition.tabIds), [-1], 'Preview DNR rules must strictly target extension UI (tabIds: [-1])');
+    assert.deepEqual(Array.from(rule.condition.resourceTypes), ['image', 'media']);
+    const refHdr = rule.action.requestHeaders.find((h) => h.header === 'Referer');
+    const orgHdr = rule.action.requestHeaders.find((h) => h.header === 'Origin');
+    assert.equal(refHdr && refHdr.value, 'https://www.douyin.com/');
+    assert.equal(orgHdr && orgHdr.operation, 'remove');
+  }
+
+  // 9c. RESOLVE_HOVER_VIDEO_DOWNLOAD matches best captured MP4 for hovered blob: <video> in same tab
+  vm.runInContext(`
+    upsertMedia(77, {
+      url: 'https://v26-web-prime.douyinvod.com/clip_bg.mp4',
+      category: 'video',
+      format: 'MP4',
+      ext: 'mp4',
+      width: 720,
+      height: 1280,
+      duration: 15,
+      size: 4200000,
+      isPlaying: false
+    });
+    upsertMedia(77, {
+      url: 'https://v26-web-prime.douyinvod.com/clip_active.mp4',
+      category: 'video',
+      format: 'MP4',
+      ext: 'mp4',
+      width: 1080,
+      height: 1920,
+      duration: 41,
+      size: 9400000,
+      isPlaying: true
+    });
+  `, swSandbox);
+
+  const hoverDlRes = await new Promise((resolve) => {
+    messageListener(
+      { type: 'RESOLVE_HOVER_VIDEO_DOWNLOAD', width: 1080, height: 1920, duration: 41 },
+      contentSender,
+      resolve
+    );
+  });
+  assert.equal(hoverDlRes.ok, true);
+  assert.equal(hoverDlRes.mode, 'direct');
+  assert.equal(hoverDlRes.totalCandidates, 2);
+  assert.equal(downloadCalls.length, 1, 'Hovered Blob video must trigger real MP4 download');
+
+  // 9d. TOGGLE_HOVER_DOWNLOAD persists setting and broadcasts APPLY_UNLOCK_RULE to tabs
+  const toggleOff = await new Promise((resolve) => {
+    messageListener({ type: 'TOGGLE_HOVER_DOWNLOAD', enabled: false }, contentSender, resolve);
+  });
+  assert.equal(toggleOff.ok, true);
+  assert.equal(toggleOff.showHoverDownload, false);
+  assert.equal(storedSettings.showHoverDownload, false);
+  assert.ok(tabMessages.some((m) => m.tabId === 77 && m.msg.type === 'APPLY_UNLOCK_RULE' && m.msg.settings.showHoverDownload === false));
+
+  // 9e. Panel UI contract checks: keyed DOM reconciliation, video cover queue, hover autoplay & toolbar switch
+  const panelJsSrc = fs.readFileSync(path.join(rootDir, 'src/ui/panel.js'), 'utf8');
+  const panelHtmlSrc = fs.readFileSync(path.join(rootDir, 'src/ui/panel.html'), 'utf8');
+  assert.ok(panelHtmlSrc.includes('id="chipHoverDownload"'), 'Panel toolbar must expose visible Hover Download toggle chip');
+  assert.ok(panelHtmlSrc.includes('id="optHoverAutoplayVideo"'), 'Settings must include video hover autoplay switch');
+  assert.ok(panelJsSrc.includes('reconcileMediaView'), 'panel.js must use keyed DOM reconciliation instead of blind innerHTML rebuilds');
+  assert.ok(panelJsSrc.includes('SYNC_PREVIEW_REFERER_RULES'), 'panel.js must sync preview anti-hotlink DNR rules before mounting thumbnails');
+  assert.ok(panelJsSrc.includes('handleVideoThumbEnter'), 'panel.js must wire instant hover video autoplay');
+  assert.ok(panelJsSrc.includes('MAX_LIVE_VIDEO_PLAYERS'), 'panel.js must cap live <video> decoder pool to avoid browser media exhaustion');
+}
+console.log('v1.2.10 preview DNR rules, hover autoplay & Blob hover download assertions: OK');
+
+console.log('\nALL v1.2.10 REGRESSION TESTS PASSED (100%)!');

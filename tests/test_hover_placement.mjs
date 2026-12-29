@@ -473,4 +473,144 @@ console.log('\n=== 4. Testing default right-edge half-ball capsule configuration
 }
 console.log('Default right-edge half-ball capsule assertions: OK');
 
+// ============================================================================
+// 5. Transparent Overlay Piercing, Blob Video Hover & Switch Sync Tests (v1.2.10)
+// ============================================================================
+console.log('\n=== 5. Testing overlay piercing, Blob video hover & toggle switch sync ===');
+
+{
+  // 5a. Transparent overlay on top of <img> (e.g. Douyin / Xiaohongshu / Pinterest mask) must pierce cleanly
+  const imgEntry = {
+    el: { tagName: 'IMG' },
+    rect: { left: 100, top: 100, right: 420, bottom: 520, width: 320, height: 420 },
+    kind: 'image',
+    url: 'https://cdn.example.com/photo.webp',
+    isBlob: false
+  };
+  const overlayEntry = {
+    el: { tagName: 'DIV' },
+    rect: { left: 100, top: 100, right: 420, bottom: 520, width: 320, height: 420 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: false,
+    isOpaqueBlocker: false
+  };
+  const piercedImg = hover.pickMediaCandidateFromStack([overlayEntry, imgEntry]);
+  assert.equal(piercedImg, imgEntry, 'Transparent overlay over image must pierce through to <img>');
+
+  // 5b. Full-card clickable wrapper (<a href> or <div role="button">) covering whole image must still allow hover bar
+  const fullCardLink = {
+    el: { tagName: 'A' },
+    rect: { left: 100, top: 100, right: 420, bottom: 520, width: 320, height: 420 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: true,
+    isOpaqueBlocker: false
+  };
+  assert.equal(
+    hover.pickMediaCandidateFromStack([fullCardLink, imgEntry]),
+    imgEntry,
+    'Full-card link covering the entire media must NOT suppress hover download bar'
+  );
+
+  // 5c. Small native action button sitting on top of media (e.g. like/close/mute) must suppress hover bar
+  const smallLikeBtn = {
+    el: { tagName: 'BUTTON' },
+    rect: { left: 370, top: 260, right: 410, bottom: 300, width: 40, height: 40 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: true,
+    isOpaqueBlocker: false
+  };
+  assert.equal(
+    hover.pickMediaCandidateFromStack([smallLikeBtn, imgEntry]),
+    null,
+    'Small native interactive button over media must yield immediately'
+  );
+
+  // 5d. Blob / MediaSource <video> under player gesture overlay (e.g. Douyin xgplayer) must pierce & trigger!
+  const blobVideoEntry = {
+    el: { tagName: 'VIDEO' },
+    rect: { left: 80, top: 60, right: 560, bottom: 820, width: 480, height: 760 },
+    kind: 'video',
+    url: 'blob:https://www.douyin.com/1111-2222-3333',
+    isBlob: true
+  };
+  const playerGestureMask = {
+    el: { tagName: 'DIV' },
+    rect: { left: 80, top: 60, right: 560, bottom: 820, width: 480, height: 760 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: false,
+    isOpaqueBlocker: false
+  };
+  const piercedVid = hover.pickMediaCandidateFromStack([playerGestureMask, blobVideoEntry]);
+  assert.equal(piercedVid, blobVideoEntry, 'Player gesture overlay over Blob <video> must pierce through to video');
+
+  // 5e. Independent opaque fixed header/modal above media must block piercing to hidden background image
+  const solidModal = {
+    el: { tagName: 'DIV', contains: () => false },
+    rect: { left: 0, top: 0, right: 1440, bottom: 160, width: 1440, height: 160 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: false,
+    isOpaqueBlocker: true
+  };
+  assert.equal(
+    hover.pickMediaCandidateFromStack([solidModal, imgEntry]),
+    null,
+    'Opaque fixed header/modal not containing the media must block piercing'
+  );
+
+  // 5f. Opaque ancestor container (e.g. dark lightbox wrapper containing the <video>) must NOT block its own child
+  const lightboxAncestor = {
+    el: { tagName: 'DIV', contains: (child) => child === blobVideoEntry.el },
+    rect: { left: 0, top: 0, right: 1440, bottom: 900, width: 1440, height: 900 },
+    kind: 'overlay',
+    url: '',
+    isHardControl: false,
+    isClickableControl: false,
+    isOpaqueBlocker: true
+  };
+  assert.equal(
+    hover.pickMediaCandidateFromStack([lightboxAncestor, blobVideoEntry]),
+    blobVideoEntry,
+    'Opaque ancestor container wrapping the media must NOT block hover detection'
+  );
+
+  // 5g. CSS background-image card fallback works when no <img>/<video> is present
+  const bgCard = {
+    el: { tagName: 'DIV' },
+    rect: { left: 50, top: 50, right: 350, bottom: 250, width: 300, height: 200 },
+    kind: 'bg-image',
+    url: 'https://cdn.example.com/gallery_cover.jpg',
+    isBlob: false
+  };
+  assert.equal(
+    hover.pickMediaCandidateFromStack([overlayEntry, bgCard]),
+    bgCard,
+    'CSS background-image gallery card should be picked as fallback when no <img>/<video> exists'
+  );
+
+  // 5h. Eligible rect check & CSS URL/alpha helpers
+  assert.equal(hover.isHoverEligibleRect({ width: 120, height: 90 }), true);
+  assert.equal(hover.isHoverEligibleRect({ width: 48, height: 48 }), false);
+  assert.equal(hover.parseCssAlpha('rgba(0, 0, 0, 0)'), 0);
+  assert.equal(hover.parseCssAlpha('rgba(16, 16, 22, 0.92)'), 0.92);
+  assert.equal(hover.extractCssBgImageUrl('url("https://cdn.example.com/a.webp")'), 'https://cdn.example.com/a.webp');
+
+  // 5i. Runtime contract: storage.onChanged sync, capsule hover toggle, and RESOLVE_HOVER_VIDEO_DOWNLOAD
+  const widgetSrc = fs.readFileSync(path.join(rootDir, 'src/content/float_widget.js'), 'utf8');
+  assert.ok(widgetSrc.includes('chrome.storage.onChanged.addListener'), 'float_widget must live-sync settings via chrome.storage.onChanged');
+  assert.ok(widgetSrc.includes('RESOLVE_HOVER_VIDEO_DOWNLOAD'), 'float_widget must support downloading hovered Blob/MSE videos');
+  assert.ok(widgetSrc.includes('TOGGLE_HOVER_DOWNLOAD'), 'float_widget capsule must expose quick toggle for hover download bar');
+  assert.ok(widgetSrc.includes('document.elementsFromPoint'), 'float_widget must use elementsFromPoint to pierce overlays');
+}
+console.log('Overlay piercing, Blob video hover & toggle switch sync assertions: OK');
+
 console.log('\nALL HOVER PLACEMENT & QR SUPPRESSION TESTS PASSED (100%)!');
