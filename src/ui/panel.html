@@ -120,6 +120,7 @@
           <button id="chipHideTiny" class="mini-chip on" type="button">隐藏小图标</button>
           <button id="chipHideSegments" class="mini-chip on" type="button">折叠零碎分片</button>
           <button id="chipOnlyAsset3d" class="mini-chip" type="button" title="快速筛选 3D 模型与前端动效（GLB/GLTF/Lottie/SVGA/PAG）">3D/动效</button>
+          <button id="chipHoverDownload" class="mini-chip on" type="button" title="一键开关网页图片/视频鼠标悬停快捷下载框">悬停下载</button>
         </div>
         <div>
           <button id="btnSelectAll" class="text-action" type="button">全选</button>
@@ -424,10 +425,20 @@
           <div class="setting-row">
             <div class="setting-text">
               <div class="setting-name">图片/视频悬停快捷下载条</div>
-              <div class="setting-hint">鼠标移到大图或视频上时浮现「下载 / 转PNG」快捷小药丸</div>
+              <div class="setting-hint">鼠标移到网页大图或视频上时浮现「下载 / 转PNG」快捷小药丸（支持穿透遮罩与自动避让二维码）</div>
             </div>
             <label class="ios-switch">
               <input id="optHoverDownload" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">视频卡片悬停自动预览播放</div>
+              <div class="setting-hint">鼠标移到侧栏视频缩略图上时极速静音自动播放，支持点击右上角切换声音</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optHoverAutoplayVideo" type="checkbox" />
               <span class="ios-slider"></span>
             </label>
           </div>

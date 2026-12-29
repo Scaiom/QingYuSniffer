@@ -23,6 +23,17 @@
   const DEFAULT_CAPSULE_DOCKED = true;
   const DOCKED_BALL_SIZE = 34;
   const DOCKED_BALL_OFFSET = -(DOCKED_BALL_SIZE / 2);
+  const HOVER_MIN_W = 96;
+  const HOVER_MIN_H = 80;
+  const HOVER_MIN_LONG_SIDE = 120;
+  const LAZY_HOVER_IMG_ATTRS = [
+    'data-original',
+    'data-src',
+    'data-lazy-src',
+    'data-actualsrc',
+    'data-hi-res-src',
+    'data-zoom-image'
+  ];
 
   // -------------------- Pure Helpers (exported for unit tests) --------------------
 
@@ -529,6 +540,140 @@
     };
   }
 
+  function isHoverEligibleRect(rect) {
+    if (!rect) return false;
+    const w = Number(rect.width || 0);
+    const h = Number(rect.height || 0);
+    return w >= HOVER_MIN_W && h >= HOVER_MIN_H && Math.max(w, h) >= HOVER_MIN_LONG_SIDE;
+  }
+
+  function isBlankPlaceholderUrl(raw) {
+    if (!raw || typeof raw !== 'string') return true;
+    const s = raw.trim();
+    if (!s || s === 'about:blank' || s.startsWith('#') || s.startsWith('javascript:')) return true;
+    if (/^data:image\/gif;base64,R0lGODlhAQAB/i.test(s)) return true;
+    if (/^data:image\/svg\+xml/i.test(s) && s.length < 180) return true;
+    return false;
+  }
+
+  function resolveUrlForHover(raw, baseHref) {
+    if (isBlankPlaceholderUrl(raw)) return '';
+    const trimmed = String(raw).trim().replace(/^['"]|['"]$/g, '');
+    if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+    try {
+      return new URL(trimmed, baseHref || (typeof location !== 'undefined' ? location.href : 'https://example.com/')).href;
+    } catch {
+      return /^https?:/i.test(trimmed) ? trimmed : '';
+    }
+  }
+
+  function extractCssBgImageUrl(bgValue, baseHref) {
+    if (!bgValue || bgValue === 'none' || !bgValue.includes('url(')) return '';
+    const re = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
+    let m;
+    while ((m = re.exec(bgValue)) !== null) {
+      const abs = resolveUrlForHover(m[2], baseHref);
+      if (abs && /^https?:/i.test(abs)) return abs;
+    }
+    return '';
+  }
+
+  function parseCssAlpha(colorStr) {
+    if (!colorStr || colorStr === 'transparent' || colorStr === 'none') return 0;
+    const rgba = String(colorStr).match(/rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)/i);
+    if (rgba) return Number(rgba[1]) || 0;
+    if (/^rgb\(/i.test(colorStr)) return 1;
+    const slash = String(colorStr).match(/\/\s*([\d.]+)(%?)\s*\)/);
+    if (slash) {
+      const v = Number(slash[1]) || 0;
+      return slash[2] === '%' ? v / 100 : v;
+    }
+    return 1;
+  }
+
+  /**
+   * Pure helper for resolving the best media candidate from a pointer hit stack
+   * (top-most element first, matching document.elementsFromPoint order).
+   * Pierces transparent overlays, player masks, and full-card wrapper links while
+   * stopping at real opaque modals/popovers or small native interactive buttons.
+   */
+  function pickMediaCandidateFromStack(entries, viewport = { width: 1440, height: 900 }) {
+    if (!Array.isArray(entries) || !entries.length) return null;
+    const vw = Number(viewport.width || 1440);
+    const vh = Number(viewport.height || 900);
+    const topEntry = entries[0];
+
+    // If top-most hit is an explicit form/slider control, never interfere
+    if (topEntry && topEntry.isHardControl) return null;
+
+    let fallbackBg = null;
+    const opaqueBlockersAbove = [];
+    const maxDepth = Math.min(entries.length, 18);
+
+    const isBlockedByOpaqueLayer = (candidateEntry) => {
+      for (const blk of opaqueBlockersAbove) {
+        if (blk.el && candidateEntry.el && typeof blk.el.contains === 'function' && blk.el.contains(candidateEntry.el)) {
+          continue;
+        }
+        return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < maxDepth; i++) {
+      const entry = entries[i];
+      if (!entry || entry.ignore) continue;
+
+      if (entry.kind === 'video' || entry.kind === 'image') {
+        if (!isHoverEligibleRect(entry.rect)) continue;
+        if (!entry.url && entry.kind !== 'video') continue;
+        if (isBlockedByOpaqueLayer(entry)) return null;
+        // If user is pointing specifically at a small button/icon sitting on top of the media, yield to the button
+        if (i > 0 && topEntry && topEntry.isClickableControl && topEntry.rect) {
+          const ctrlW = Number(topEntry.rect.width || 0);
+          const ctrlH = Number(topEntry.rect.height || 0);
+          const mW = Number(entry.rect.width || 1);
+          const mH = Number(entry.rect.height || 1);
+          const isSmallBtnOnMedia =
+            (ctrlW > 0 && ctrlH > 0 && ctrlW <= 140 && ctrlH <= 72) ||
+            (ctrlW < mW * 0.62 && ctrlH < mH * 0.62);
+          if (isSmallBtnOnMedia) return null;
+        }
+        return entry;
+      }
+
+      if (entry.kind === 'bg-image' && !fallbackBg && entry.url && isHoverEligibleRect(entry.rect)) {
+        if (!isBlockedByOpaqueLayer(entry)) {
+          const area = Number(entry.rect.width || 0) * Number(entry.rect.height || 0);
+          const vpArea = Math.max(1, vw * vh);
+          if (area < vpArea * 0.92) {
+            fallbackBg = entry;
+          }
+        }
+      }
+
+      // Record independent opaque surfaces (like a solid dialog/header) above deeper elements
+      if (entry.isOpaqueBlocker) {
+        opaqueBlockersAbove.push(entry);
+      }
+    }
+
+    if (fallbackBg) {
+      if (topEntry && topEntry.isClickableControl && topEntry.rect && topEntry !== fallbackBg) {
+        const ctrlW = Number(topEntry.rect.width || 0);
+        const ctrlH = Number(topEntry.rect.height || 0);
+        const mW = Number(fallbackBg.rect.width || 1);
+        const mH = Number(fallbackBg.rect.height || 1);
+        if ((ctrlW <= 140 && ctrlH <= 72) || (ctrlW < mW * 0.62 && ctrlH < mH * 0.62)) {
+          return null;
+        }
+      }
+      return fallbackBg;
+    }
+
+    return null;
+  }
+
   const hoverPlacementApi = {
     OUTSIDE_SLOTS,
     INSIDE_SLOTS,
@@ -538,8 +683,16 @@
     DEFAULT_CAPSULE_DOCKED,
     DOCKED_BALL_SIZE,
     DOCKED_BALL_OFFSET,
+    HOVER_MIN_W,
+    HOVER_MIN_H,
+    HOVER_MIN_LONG_SIDE,
     isOutsideSlot,
     isRatioNearSquare,
+    isHoverEligibleRect,
+    isBlankPlaceholderUrl,
+    extractCssBgImageUrl,
+    parseCssAlpha,
+    pickMediaCandidateFromStack,
     matchQrOrCaptchaMetadata,
     detectQrPatternFromImageData,
     computeSlotCoords,
@@ -560,11 +713,12 @@
   if (window.__LUMINA_WIDGET_INSTALLED__) return;
   window.__LUMINA_WIDGET_INSTALLED__ = true;
 
-  const { loadSettings, resolveEffectiveUnlockRule } = globalThis.LuminaStorage;
-  const { detectMedia, deriveFilename } = globalThis.LuminaFormats;
+  const { loadSettings, resolveEffectiveUnlockRule, STORAGE_KEY } = globalThis.LuminaStorage;
+  const { detectMedia, deriveFilename, pickBestFromSrcset } = globalThis.LuminaFormats;
 
-  const HOVER_SHOW_DELAY_MS = 220;
-  const HOVER_HIDE_DELAY_MS = 200;
+  const HOVER_SHOW_DELAY_MS = 120;
+  const HOVER_HIDE_DELAY_MS = 220;
+  const POINTER_SCAN_THROTTLE_MS = 48;
 
   let settings = null;
   let unlockRule = { enabled: false };
@@ -578,17 +732,22 @@
   let capsuleEl = null;
   let countLabelEl = null;
   let lockBtnEl = null;
+  let hoverToggleBtnEl = null;
   let dockBtnEl = null;
   let toastEl = null;
   let hoverBarEl = null;
 
   let activeHoverTarget = null;
+  let pendingHoverTarget = null;
   let activeHoverUrl = '';
+  let activeHoverKind = 'image'; // 'image' | 'video' | 'bg-image'
+  let activeHoverIsBlob = false;
   let activeHoverInfo = null;
   let currentSlotIndex = 0;
   let showHoverTimer = null;
   let hideHoverTimer = null;
   let lastPointer = { x: -9999, y: -9999 };
+  let lastPointerScanTs = 0;
 
   // Cache QR/CAPTCHA classification per <img> so hover checks stay <0.1ms
   const qrCheckCache = new WeakMap();
@@ -635,6 +794,14 @@
     lockBtnEl.title = isUnlocked
       ? '已解锁右键/框选/复制（点击关闭）'
       : '点击一键解锁当前网页右键/框选/复制';
+
+    if (hoverToggleBtnEl) {
+      const hoverOn = Boolean(settings && settings.showHoverDownload) && !hoverMutedForPage;
+      hoverToggleBtnEl.classList.toggle('active-blue', hoverOn);
+      hoverToggleBtnEl.title = hoverOn
+        ? '图片/视频悬停快捷下载条：已开启（点击关闭）'
+        : '图片/视频悬停快捷下载条：已关闭（点击开启）';
+    }
 
     if (dockBtnEl) {
       dockBtnEl.title = capsuleDocked ? '展开悬浮胶囊' : '收起为右侧半露小黑球';
@@ -706,7 +873,43 @@
     }
   }
 
-  async function downloadDirect(url, info, mediaEl) {
+  async function downloadDirect(url, info, mediaEl, isBlobVideo = false) {
+    const isVideo = Boolean(mediaEl && mediaEl.tagName === 'VIDEO');
+    if (isVideo && (isBlobVideo || !url || String(url).startsWith('blob:'))) {
+      const width = mediaEl.videoWidth || Math.round(mediaEl.getBoundingClientRect().width) || 0;
+      const height = mediaEl.videoHeight || Math.round(mediaEl.getBoundingClientRect().height) || 0;
+      const duration = Number.isFinite(mediaEl.duration) && mediaEl.duration > 0 ? Math.round(mediaEl.duration) : 0;
+      showToast('正在匹配当前视频流...');
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'RESOLVE_HOVER_VIDEO_DOWNLOAD',
+          width,
+          height,
+          duration,
+          referer: location.href,
+          pageTitle: document.title || ''
+        });
+        if (res && res.ok && res.mode === 'direct') {
+          showToast(
+            res.totalCandidates > 1
+              ? `已开始下载视频（若本页有多个视频，可在右侧栏预览核对）`
+              : `已开始下载 ${res.filename || '视频'}`
+          );
+          return;
+        }
+        if (res && res.ok && res.mode === 'm3u8') {
+          showToast('检测到 M3U8 流媒体，已打开侧边栏合并下载');
+          chrome.runtime.sendMessage({ type: 'OPEN_SIDEPANEL' }).catch(() => {});
+          return;
+        }
+        showToast((res && res.error) || '已打开侧边栏查看本页捕获的视频');
+        chrome.runtime.sendMessage({ type: 'OPEN_SIDEPANEL' }).catch(() => {});
+      } catch {
+        showToast('请打开轻羽嗅探侧边栏查看并下载该流媒体视频');
+      }
+      return;
+    }
+
     const { item, tabMeta } = buildMediaPayload(url, info, mediaEl);
     const filename = deriveFilename(url, item, 'lumina');
     showToast('正在提取原件...');
@@ -960,11 +1163,15 @@
   function positionHoverBar(el, forcedSlotIdx = null) {
     if (!hoverBarEl || !el || hoverMutedForPage) return;
     const rect = el.getBoundingClientRect();
-    if (rect.width < 150 || rect.height < 115) return;
+    if (!isHoverEligibleRect(rect)) return;
 
-    const isVideo = el.tagName === 'VIDEO';
+    const isVideo = el.tagName === 'VIDEO' || activeHoverKind === 'video';
     const pngBtn = hoverBarEl.querySelector('.dl-png');
+    const origBtn = hoverBarEl.querySelector('.dl-orig');
     if (pngBtn) pngBtn.style.display = isVideo ? 'none' : 'inline-block';
+    if (origBtn) {
+      origBtn.textContent = isVideo ? '下载视频' : '下载';
+    }
 
     const { width: barW, height: barH } = measureHoverBarSize(isVideo);
     const chosen = chooseBestHoverSlot({
@@ -1121,6 +1328,15 @@
         background: rgba(40, 205, 65, 0.16);
         color: #189643;
       }
+      .icon-btn.active-blue {
+        background: rgba(10, 132, 255, 0.24);
+        color: #5ac8fa;
+        box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.48);
+      }
+      .capsule.light .icon-btn.active-blue {
+        background: rgba(0, 113, 227, 0.14);
+        color: #0071e3;
+      }
       .mini-icon-btn { width: 20px; height: 20px; background: transparent; opacity: 0.6; font-size: 11px; }
       .mini-icon-btn:hover { opacity: 1; }
       .close-btn:hover { opacity: 1; background: rgba(255, 69, 58, 0.2); color: #ff453a; }
@@ -1236,6 +1452,13 @@
     capsuleEl.innerHTML = `
       <span class="brand-dot" title="点击收起为右侧小黑球"></span>
       <span class="counts" title="点击打开轻羽嗅探常驻侧边栏">0 视 · 0 图</span>
+      <button class="icon-btn hover-toggle-btn" type="button" title="开关图片/视频悬停快捷下载条">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+      </button>
       <button class="icon-btn lock-btn" type="button" title="一键解锁当前网页">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
@@ -1263,6 +1486,7 @@
 
     const brandDotEl = capsuleEl.querySelector('.brand-dot');
     countLabelEl = capsuleEl.querySelector('.counts');
+    hoverToggleBtnEl = capsuleEl.querySelector('.hover-toggle-btn');
     lockBtnEl = capsuleEl.querySelector('.lock-btn');
     dockBtnEl = capsuleEl.querySelector('.dock-btn');
     const closeBtn = capsuleEl.querySelector('.close-btn');
@@ -1355,6 +1579,29 @@
       chrome.runtime.sendMessage({ type: 'OPEN_SIDEPANEL' }).catch(() => {});
     });
 
+    if (hoverToggleBtnEl) {
+      hoverToggleBtnEl.addEventListener('click', async () => {
+        if (suppressNextClick) return;
+        const curOn = Boolean(settings && settings.showHoverDownload) && !hoverMutedForPage;
+        const nextOn = !curOn;
+        try {
+          const resp = await chrome.runtime.sendMessage({
+            type: 'TOGGLE_HOVER_DOWNLOAD',
+            enabled: nextOn
+          });
+          if (resp && resp.ok && resp.settings) {
+            settings = resp.settings;
+            hoverMutedForPage = false;
+            if (!settings.showHoverDownload) hideHoverBarNow();
+            renderCapsuleState();
+            showToast(settings.showHoverDownload ? '已开启图片/视频悬停快捷下载条' : '已关闭悬停快捷下载条');
+          }
+        } catch {
+          // Ignore
+        }
+      });
+    }
+
     lockBtnEl.addEventListener('click', async () => {
       if (suppressNextClick) return;
       try {
@@ -1402,10 +1649,14 @@
     hoverBarEl.addEventListener('mouseleave', () => scheduleHideHoverBar());
 
     hoverBarEl.querySelector('.dl-orig').addEventListener('click', () => {
-      if (activeHoverUrl) downloadDirect(activeHoverUrl, activeHoverInfo, activeHoverTarget);
+      if (activeHoverUrl || activeHoverIsBlob) {
+        downloadDirect(activeHoverUrl, activeHoverInfo, activeHoverTarget, activeHoverIsBlob);
+      }
     });
     hoverBarEl.querySelector('.dl-png').addEventListener('click', () => {
-      if (activeHoverUrl) convertImageUrlToPngAndDownload(activeHoverUrl, activeHoverInfo, activeHoverTarget);
+      if (activeHoverUrl && !activeHoverIsBlob) {
+        convertImageUrlToPngAndDownload(activeHoverUrl, activeHoverInfo, activeHoverTarget);
+      }
     });
     hoverBarEl.querySelector('.dl-move').addEventListener('click', () => {
       if (activeHoverTarget) positionHoverBar(activeHoverTarget, currentSlotIndex + 1);
@@ -1413,7 +1664,8 @@
     hoverBarEl.querySelector('.dl-hide').addEventListener('click', () => {
       hoverMutedForPage = true;
       hideHoverBarNow();
-      showToast('已暂时隐藏本页悬停下载条（刷新或设置中可恢复）');
+      renderCapsuleState();
+      showToast('已暂时隐藏本页悬停下载条（点击悬浮球或侧栏「悬停下载」可恢复）');
     });
 
     renderCapsuleState();
@@ -1422,6 +1674,9 @@
   function hideHoverBarNow() {
     clearTimeout(showHoverTimer);
     clearTimeout(hideHoverTimer);
+    showHoverTimer = null;
+    hideHoverTimer = null;
+    pendingHoverTarget = null;
     if (hoverBarEl) hoverBarEl.classList.remove('visible');
     activeHoverTarget = null;
   }
@@ -1429,7 +1684,10 @@
   function scheduleHideHoverBar() {
     clearTimeout(showHoverTimer);
     clearTimeout(hideHoverTimer);
+    showHoverTimer = null;
+    pendingHoverTarget = null;
     hideHoverTimer = setTimeout(() => {
+      hideHoverTimer = null;
       if (hoverBarEl) hoverBarEl.classList.remove('visible');
       activeHoverTarget = null;
     }, HOVER_HIDE_DELAY_MS);
@@ -1439,11 +1697,252 @@
     return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
   }
 
-  function isPointerOnPageButton(target, mediaEl) {
-    if (!target || !(target instanceof Element)) return false;
-    const ctrl = target.closest('button, [role="button"], input, select, svg');
-    if (ctrl && ctrl !== mediaEl && !ctrl.contains(mediaEl)) return true;
-    return false;
+  function extractDomMediaUrl(el) {
+    if (!el || !(el instanceof Element)) return null;
+    const tag = (el.tagName || '').toUpperCase();
+
+    if (tag === 'IMG') {
+      const candidates = [el.currentSrc, el.src];
+      if (el.srcset && typeof pickBestFromSrcset === 'function') {
+        const best = pickBestFromSrcset(el.srcset, location.href);
+        if (best) candidates.push(best);
+      }
+      for (const attr of LAZY_HOVER_IMG_ATTRS) {
+        const v = el.getAttribute(attr);
+        if (v) candidates.push(v);
+      }
+      for (const raw of candidates) {
+        const resolved = resolveUrlForHover(raw, location.href);
+        if (resolved && !resolved.startsWith('blob:')) {
+          return { url: resolved, kind: 'image', isBlob: false };
+        }
+      }
+      return null;
+    }
+
+    if (tag === 'VIDEO') {
+      const directCandidates = [el.currentSrc, el.src];
+      const sources = el.querySelectorAll('source');
+      for (const s of sources) {
+        directCandidates.push(s.src, s.getAttribute('src'), s.getAttribute('data-src'));
+      }
+      for (const raw of directCandidates) {
+        const resolved = resolveUrlForHover(raw, location.href);
+        if (resolved && /^https?:/i.test(resolved)) {
+          return { url: resolved, kind: 'video', isBlob: false };
+        }
+      }
+      const blobSrc = [el.currentSrc, el.src].find((u) => typeof u === 'string' && u.startsWith('blob:'));
+      if (blobSrc || el.readyState >= 1 || el.videoWidth > 0 || el.poster) {
+        return { url: blobSrc || '', kind: 'video', isBlob: true };
+      }
+      return null;
+    }
+
+    if (tag !== 'BODY' && tag !== 'HTML') {
+      try {
+        const bg = window.getComputedStyle(el).backgroundImage;
+        const bgUrl = extractCssBgImageUrl(bg, location.href);
+        if (bgUrl) {
+          return { url: bgUrl, kind: 'bg-image', isBlob: false };
+        }
+      } catch {
+        // Ignore computed style issues
+      }
+    }
+    return null;
+  }
+
+  function inspectPointerStackForMedia(clientX, clientY, eventTarget) {
+    let rawStack = [];
+    try {
+      rawStack = document.elementsFromPoint(clientX, clientY) || [];
+    } catch {
+      rawStack = [];
+    }
+    if (!rawStack.length && eventTarget instanceof Element) {
+      rawStack = [eventTarget];
+    }
+
+    const entries = [];
+    const seenEls = new Set();
+    const maxScan = Math.min(rawStack.length, 20);
+
+    for (let i = 0; i < maxScan; i++) {
+      let node = rawStack[i];
+      if (!node || !(node instanceof Element)) continue;
+      if (node.id === 'lumina-float-host' || node.id === 'lumina-editor-host') {
+        entries.push({ el: node, ignore: true });
+        continue;
+      }
+      if (node.tagName === 'PICTURE') {
+        const innerImg = node.querySelector('img');
+        if (innerImg) node = innerImg;
+      }
+      if (seenEls.has(node)) continue;
+      seenEls.add(node);
+
+      const tag = (node.tagName || '').toUpperCase();
+      let style = null;
+      try {
+        style = window.getComputedStyle(node);
+      } catch {
+        style = null;
+      }
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') < 0.05)) {
+        entries.push({ el: node, ignore: true });
+        continue;
+      }
+
+      const rect = node.getBoundingClientRect();
+      const role = (node.getAttribute('role') || '').toLowerCase();
+      const isHardControl =
+        tag === 'INPUT' ||
+        tag === 'SELECT' ||
+        tag === 'TEXTAREA' ||
+        role === 'slider' ||
+        role === 'textbox' ||
+        role === 'combobox';
+      const isClickableControl =
+        isHardControl ||
+        tag === 'BUTTON' ||
+        tag === 'A' ||
+        tag === 'SVG' ||
+        tag === 'PATH' ||
+        role === 'button' ||
+        role === 'menuitem' ||
+        role === 'tab' ||
+        role === 'switch';
+
+      if (tag === 'IMG' || tag === 'VIDEO') {
+        const mediaRes = extractDomMediaUrl(node);
+        if (mediaRes) {
+          entries.push({
+            el: node,
+            rect,
+            kind: mediaRes.kind,
+            url: mediaRes.url,
+            isBlob: mediaRes.isBlob,
+            isHardControl: false,
+            isClickableControl: false,
+            isOpaqueBlocker: false
+          });
+          continue;
+        }
+      }
+
+      // Check for CSS background-image cards (e.g. gallery tiles without <img>)
+      let bgRes = null;
+      if (tag !== 'BODY' && tag !== 'HTML' && isHoverEligibleRect(rect)) {
+        bgRes = extractDomMediaUrl(node);
+      }
+
+      // Detect independent solid modal/header surfaces that visually hide media behind them
+      const bgAlpha = style ? parseCssAlpha(style.backgroundColor) : 0;
+      const isOpaqueBlocker =
+        !bgRes &&
+        tag !== 'BODY' &&
+        tag !== 'HTML' &&
+        bgAlpha >= 0.88 &&
+        rect.width >= 60 &&
+        rect.height >= 36 &&
+        style &&
+        (style.position === 'fixed' || style.position === 'sticky' || Number(style.zIndex || 0) >= 10);
+
+      entries.push({
+        el: node,
+        rect,
+        kind: bgRes ? bgRes.kind : 'overlay',
+        url: bgRes ? bgRes.url : '',
+        isBlob: false,
+        isHardControl,
+        isClickableControl,
+        isOpaqueBlocker
+      });
+    }
+
+    return pickMediaCandidateFromStack(entries, {
+      width: window.innerWidth || 1440,
+      height: window.innerHeight || 900
+    });
+  }
+
+  function considerHoverAtPointer(clientX, clientY, eventTarget) {
+    if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
+    if (eventTarget === hostEl) return;
+
+    // Keep bar alive while pointer is over the hover bar itself or its transparent bridge
+    if (activeHoverTarget && hoverBarEl && hoverBarEl.classList.contains('visible')) {
+      const bRect = hoverBarEl.getBoundingClientRect();
+      if (isPointerInBox(clientX, clientY, bRect, OUTSIDE_GAP + 6)) {
+        clearTimeout(hideHoverTimer);
+        hideHoverTimer = null;
+        return;
+      }
+    }
+
+    const candidate = inspectPointerStackForMedia(clientX, clientY, eventTarget);
+    if (!candidate || !candidate.el) {
+      pendingHoverTarget = null;
+      clearTimeout(showHoverTimer);
+      showHoverTimer = null;
+      if (activeHoverTarget && hoverBarEl && hoverBarEl.classList.contains('visible')) {
+        const mRect = activeHoverTarget.getBoundingClientRect();
+        const bRect = hoverBarEl.getBoundingClientRect();
+        if (
+          !isPointerInBox(clientX, clientY, mRect, 2) &&
+          !isPointerInBox(clientX, clientY, bRect, OUTSIDE_GAP + 6)
+        ) {
+          scheduleHideHoverBar();
+        }
+      }
+      return;
+    }
+
+    const media = candidate.el;
+    const rect = candidate.rect || media.getBoundingClientRect();
+    if (!isHoverEligibleRect(rect)) return;
+
+    // Auto-suppress hover bar on QR codes & CAPTCHAs so scanning/verification is never occluded
+    if (candidate.kind === 'image' && shouldSuppressHoverForMedia(media, rect)) {
+      if (activeHoverTarget === media) hideHoverBarNow();
+      pendingHoverTarget = null;
+      clearTimeout(showHoverTimer);
+      showHoverTimer = null;
+      return;
+    }
+
+    clearTimeout(hideHoverTimer);
+    hideHoverTimer = null;
+
+    if (activeHoverTarget === media && hoverBarEl && hoverBarEl.classList.contains('visible')) {
+      return;
+    }
+    // Avoid resetting countdown while pointer continues moving across the same target or its overlay
+    if (pendingHoverTarget === media && showHoverTimer) {
+      return;
+    }
+
+    pendingHoverTarget = media;
+    clearTimeout(showHoverTimer);
+    showHoverTimer = setTimeout(() => {
+      showHoverTimer = null;
+      if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
+      if (!media.isConnected) return;
+      const liveRect = media.getBoundingClientRect();
+      if (!isHoverEligibleRect(liveRect)) return;
+      if (!isPointerInBox(lastPointer.x, lastPointer.y, liveRect, 6)) return;
+      if (candidate.kind === 'image' && shouldSuppressHoverForMedia(media, liveRect)) return;
+
+      activeHoverTarget = media;
+      activeHoverKind = candidate.kind;
+      activeHoverIsBlob = Boolean(candidate.isBlob);
+      activeHoverUrl = candidate.url || '';
+      activeHoverInfo = activeHoverUrl
+        ? detectMedia({ url: activeHoverUrl, domHint: candidate.kind === 'video' ? 'video' : 'img' })
+        : { category: 'video', format: 'VIDEO', ext: 'mp4' };
+      positionHoverBar(media, null);
+    }, HOVER_SHOW_DELAY_MS);
   }
 
   function setupHoverWatcher() {
@@ -1451,24 +1950,33 @@
       'mousemove',
       (e) => {
         lastPointer = { x: e.clientX, y: e.clientY };
-        if (!activeHoverTarget || !hoverBarEl || !hoverBarEl.classList.contains('visible')) return;
 
-        if (!activeHoverTarget.isConnected) {
-          hideHoverBarNow();
-          return;
+        if (activeHoverTarget && hoverBarEl && hoverBarEl.classList.contains('visible')) {
+          if (!activeHoverTarget.isConnected) {
+            hideHoverBarNow();
+            return;
+          }
+          const mRect = activeHoverTarget.getBoundingClientRect();
+          if (mRect.width < 1 || mRect.height < 1) {
+            hideHoverBarNow();
+            return;
+          }
+          const bRect = hoverBarEl.getBoundingClientRect();
+          const inMedia = isPointerInBox(e.clientX, e.clientY, mRect, 2);
+          const inBarOrBridge = isPointerInBox(e.clientX, e.clientY, bRect, OUTSIDE_GAP + 6);
+          if (!inMedia && !inBarOrBridge) {
+            scheduleHideHoverBar();
+          } else {
+            clearTimeout(hideHoverTimer);
+            hideHoverTimer = null;
+          }
         }
-        const mRect = activeHoverTarget.getBoundingClientRect();
-        if (mRect.width < 1 || mRect.height < 1) {
-          hideHoverBarNow();
-          return;
-        }
-        const bRect = hoverBarEl.getBoundingClientRect();
-        const inMedia = isPointerInBox(e.clientX, e.clientY, mRect, 2);
-        const inBarOrBridge = isPointerInBox(e.clientX, e.clientY, bRect, OUTSIDE_GAP + 6);
-        if (!inMedia && !inBarOrBridge) {
-          scheduleHideHoverBar();
-        } else {
-          clearTimeout(hideHoverTimer);
+
+        // Throttled pointer-stack scan catches media sitting under large transparent overlays/player masks
+        const now = Date.now();
+        if (now - lastPointerScanTs >= POINTER_SCAN_THROTTLE_MS) {
+          lastPointerScanTs = now;
+          considerHoverAtPointer(e.clientX, e.clientY, e.target);
         }
       },
       { passive: true, capture: true }
@@ -1480,64 +1988,19 @@
         if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
         if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
           lastPointer = { x: e.clientX, y: e.clientY };
+          lastPointerScanTs = Date.now();
+          considerHoverAtPointer(e.clientX, e.clientY, e.target);
         }
-        const target = e.target;
-        if (!target || !(target instanceof Element)) return;
-
-        // If user moved onto a native webpage button/icon (e.g. close/original/mute), yield immediately!
-        if (activeHoverTarget && isPointerOnPageButton(target, activeHoverTarget)) {
-          hideHoverBarNow();
-          return;
-        }
-
-        const media = target.closest('img, video');
-        if (!media) return;
-        if (isPointerOnPageButton(target, media)) return;
-
-        const url = media.currentSrc || media.src;
-        if (!url || url.startsWith('blob:')) return;
-        const rect = media.getBoundingClientRect();
-        if (rect.width < 150 || rect.height < 120) return;
-
-        // Auto-suppress hover bar on QR codes & CAPTCHAs so scanning/verification is never occluded
-        if (shouldSuppressHoverForMedia(media, rect)) {
-          if (activeHoverTarget === media) hideHoverBarNow();
-          clearTimeout(showHoverTimer);
-          return;
-        }
-
-        clearTimeout(hideHoverTimer);
-        if (activeHoverTarget === media && hoverBarEl && hoverBarEl.classList.contains('visible')) {
-          return;
-        }
-
-        clearTimeout(showHoverTimer);
-        showHoverTimer = setTimeout(() => {
-          if (!media.isConnected) return;
-          const liveRect = media.getBoundingClientRect();
-          if (liveRect.width < 150 || liveRect.height < 120) return;
-          if (!isPointerInBox(lastPointer.x, lastPointer.y, liveRect, 4)) return;
-          if (shouldSuppressHoverForMedia(media, liveRect)) return;
-
-          activeHoverTarget = media;
-          activeHoverUrl = url;
-          activeHoverInfo = detectMedia({ url, domHint: media.tagName === 'VIDEO' ? 'video' : 'img' });
-          positionHoverBar(media, null);
-        }, HOVER_SHOW_DELAY_MS);
       },
       true
     );
 
     document.addEventListener(
-      'mouseout',
-      (e) => {
-        if (activeHoverTarget && e.target === activeHoverTarget) {
-          scheduleHideHoverBar();
-        } else if (e.target && e.target instanceof Element && e.target.closest('img, video')) {
-          clearTimeout(showHoverTimer);
-        }
+      'mouseleave',
+      () => {
+        scheduleHideHoverBar();
       },
-      true
+      false
     );
 
     document.addEventListener(
@@ -1572,6 +2035,29 @@
     }
   });
 
+  function applyUpdatedSettings(nextSettings) {
+    if (!nextSettings) return;
+    const prevHoverOn = Boolean(settings && settings.showHoverDownload);
+    settings = nextSettings;
+    if (!settings.showHoverDownload) {
+      hideHoverBarNow();
+    } else if (!prevHoverOn && settings.showHoverDownload) {
+      // Re-enabling the switch clears per-page temporary dismissal immediately
+      hoverMutedForPage = false;
+    }
+    renderCapsuleState();
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local' || !changes || !changes[STORAGE_KEY]) return;
+      const nextRaw = changes[STORAGE_KEY].newValue;
+      if (nextRaw && typeof globalThis.LuminaStorage.mergeSettings === 'function') {
+        applyUpdatedSettings(globalThis.LuminaStorage.mergeSettings(nextRaw));
+      }
+    });
+  }
+
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || !msg.type) return;
     if (msg.type === 'TAB_MEDIA_STATS' && msg.stats) {
@@ -1580,10 +2066,10 @@
     } else if (msg.type === 'APPLY_UNLOCK_RULE') {
       if (msg.rule) unlockRule = msg.rule;
       if (msg.settings) {
-        settings = msg.settings;
-        if (!settings.showHoverDownload) hideHoverBarNow();
+        applyUpdatedSettings(msg.settings);
+      } else {
+        renderCapsuleState();
       }
-      renderCapsuleState();
     }
   });
 

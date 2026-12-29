@@ -30,6 +30,7 @@
   const pendingBatch = new Map();
   const scannedCssElements = new WeakSet();
   const capturedCanvases = new WeakSet();
+  const capturedVideoThumbs = new WeakMap();
   const pendingAddedRoots = new Set();
   const pendingAttrElements = new Set();
   const cssIdleQueue = [];
@@ -133,6 +134,75 @@
     }
   }
 
+  function findNearbyVideoPoster(video, videoRect) {
+    if (!video || !video.parentElement || !videoRect || videoRect.width < 40 || videoRect.height < 40) {
+      return '';
+    }
+    let container = video.parentElement;
+    for (let depth = 0; depth < 3 && container && container !== document.body && container !== document.documentElement; depth++) {
+      const imgs = container.querySelectorAll('img');
+      let bestUrl = '';
+      let bestArea = 0;
+      for (const img of imgs) {
+        if (img.closest('#lumina-float-host')) continue;
+        const src = toAbsUrl(img.currentSrc || img.src || img.getAttribute('data-src') || '');
+        if (!src || src.startsWith('data:image/svg')) continue;
+        const r = img.getBoundingClientRect();
+        if (r.width < 40 || r.height < 40) continue;
+        // Require poster image to overlap/match the video player box rather than tiny avatars/icons
+        const widthRatio = r.width / Math.max(videoRect.width, 1);
+        const heightRatio = r.height / Math.max(videoRect.height, 1);
+        if (widthRatio >= 0.55 && widthRatio <= 1.55 && heightRatio >= 0.55 && heightRatio <= 1.55) {
+          const area = r.width * r.height;
+          if (area > bestArea) {
+            bestArea = area;
+            bestUrl = src;
+          }
+        }
+      }
+      if (bestUrl) return bestUrl;
+      // Also check CSS background-image on poster divs inside modern players (e.g. xgplayer-poster)
+      const posterDiv = container.querySelector('[class*="poster"], [class*="cover"]');
+      if (posterDiv) {
+        try {
+          const bg = window.getComputedStyle(posterDiv).backgroundImage;
+          const urls = extractCssUrls(bg);
+          if (urls.length) return urls[0];
+        } catch {
+          // Ignore computed style issues
+        }
+      }
+      container = container.parentElement;
+    }
+    return '';
+  }
+
+  function tryCaptureVideoFrameThumb(video) {
+    try {
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return '';
+      const srcKey = video.currentSrc || video.src || '';
+      const cached = capturedVideoThumbs.get(video);
+      if (cached && cached.srcKey === srcKey) return cached.dataUrl;
+      const maxW = 320;
+      const scale = Math.min(1, maxW / Math.max(video.videoWidth, 1));
+      const w = Math.max(1, Math.round(video.videoWidth * scale));
+      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(video, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      if (!dataUrl || dataUrl.length < 200 || dataUrl.length > 120000) return '';
+      capturedVideoThumbs.set(video, { srcKey, dataUrl });
+      return dataUrl;
+    } catch {
+      // Cross-origin tainted video cannot be read by canvas; panel-side <video> will render first frame directly
+      return '';
+    }
+  }
+
   function scanVideoElement(video) {
     const urls = new Set();
     if (video.currentSrc) urls.add(toAbsUrl(video.currentSrc));
@@ -144,11 +214,16 @@
       if (u) urls.add(u);
     }
 
-    const poster = toAbsUrl(video.poster || video.getAttribute('poster') || '');
     const rect = video.getBoundingClientRect();
+    let poster = toAbsUrl(video.poster || video.getAttribute('poster') || '');
+    if (!poster) {
+      poster = findNearbyVideoPoster(video, rect);
+    }
+    const frameThumb = !poster ? tryCaptureVideoFrameThumb(video) : '';
     const width = video.videoWidth || Math.round(rect.width) || 0;
     const height = video.videoHeight || Math.round(rect.height) || 0;
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : 0;
+    const isPlaying = Boolean(!video.paused && !video.ended && video.readyState >= 2);
 
     for (const url of urls) {
       if (!url) continue;
@@ -161,6 +236,8 @@
         height,
         duration,
         poster,
+        previewDataUrl: frameThumb,
+        isPlaying,
         alt: (video.title || video.getAttribute('aria-label') || '').trim().slice(0, 80),
         source: 'dom'
       });

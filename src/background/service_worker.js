@@ -290,6 +290,7 @@ function upsertMedia(tabId, rawItem) {
       duration: Math.max(Number(existing.duration || 0), Number(rawItem.duration || 0)),
       poster: rawItem.poster || existing.poster || '',
       previewDataUrl: rawItem.previewDataUrl || existing.previewDataUrl || '',
+      isPlaying: rawItem.isPlaying !== undefined ? Boolean(rawItem.isPlaying) : Boolean(existing.isPlaying),
       filenameHint: rawItem.filenameHint || existing.filenameHint || '',
       alt: rawItem.alt || existing.alt || '',
       mseCodecs: rawItem.mseCodecs || existing.mseCodecs || '',
@@ -342,6 +343,7 @@ function upsertMedia(tabId, rawItem) {
       duration: Number(rawItem.duration || 0),
       poster: rawItem.poster || '',
       previewDataUrl: rawItem.previewDataUrl || '',
+      isPlaying: Boolean(rawItem.isPlaying),
       filenameHint: rawItem.filenameHint || '',
       alt: rawItem.alt || '',
       mseCodecs: rawItem.mseCodecs || '',
@@ -757,6 +759,12 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 // -------------------- Download & Cross-Origin Fetch Helpers (Anti-Hotlink DNR) --------------------
 
+const PREVIEW_REFERER_RULE_MIN = 90000;
+const PREVIEW_REFERER_RULE_MAX = 90999;
+const MAX_PREVIEW_REFERER_RULES = 50;
+let activePreviewRefererRuleIds = [];
+let lastPreviewRulesSignature = '';
+
 const TEMP_REFERER_RULE_MIN = 91000;
 const TEMP_REFERER_RULE_MAX = 98999;
 let tempRefererRuleSeq = TEMP_REFERER_RULE_MIN;
@@ -770,7 +778,8 @@ const KNOWN_CDN_REFERERS = [
   [/\.(xhscdn\.com|xiaohongshu\.com)$/i, 'https://www.xiaohongshu.com/'],
   [/\.(zhimg\.com|zhihu\.com)$/i, 'https://www.zhihu.com/'],
   [/\.(qpic\.cn|qlogo\.cn)$/i, 'https://mp.weixin.qq.com/'],
-  [/\.(douyinpic\.com|douyinvod\.com|byteimg\.com|ibytedtos\.com|snssdk\.com)$/i, 'https://www.douyin.com/'],
+  [/\.(douyinpic\.com|douyinvod\.com|douyincdn\.com|byteimg\.com|bytednsdoc\.com|ibytedtos\.com|snssdk\.com|toutiaovod\.com|zjcdn\.com|amemv\.com)$/i, 'https://www.douyin.com/'],
+  [/\.(kwimgs\.com|kwaicdn\.com|yximgs\.com)$/i, 'https://www.kuaishou.com/'],
   [/\.(lofter\.com|126\.net|127\.net)$/i, 'https://www.lofter.com/'],
   [/\.(twimg\.com)$/i, 'https://x.com/'],
   [/\.(alicdn\.com|tbcdn\.cn)$/i, 'https://www.taobao.com/'],
@@ -964,6 +973,186 @@ async function removeTempRefererRule(ruleId) {
   } catch {
     // Ignore cleanup errors
   }
+}
+
+/**
+ * Install lightweight DNR session rules scoped strictly to extension UI contexts
+ * (`tabIds: [-1]`, i.e., Side Panel / Popup) so <img> and <video> preview thumbnails
+ * pass CDN Referer/Origin anti-hotlink checks (e.g. douyinvod, bilivideo, sinaimg, pximg)
+ * without touching any normal webpage tab requests.
+ */
+async function syncPreviewRefererRules(tabUrl, mediaUrls) {
+  if (!chrome.declarativeNetRequest || typeof chrome.declarativeNetRequest.updateSessionRules !== 'function') {
+    return { ok: true, count: 0 };
+  }
+  const normTabRef = normalizeHttpReferer(tabUrl);
+  let tabOriginRef = '';
+  if (normTabRef) {
+    try {
+      tabOriginRef = `${new URL(normTabRef).origin}/`;
+    } catch {
+      tabOriginRef = normTabRef;
+    }
+  }
+
+  /** @type {Map<string, string>} origin -> referer */
+  const originRefererMap = new Map();
+  for (const raw of Array.isArray(mediaUrls) ? mediaUrls : []) {
+    if (originRefererMap.size >= MAX_PREVIEW_REFERER_RULES) break;
+    if (!raw || typeof raw !== 'string' || !/^https?:/i.test(raw)) continue;
+    try {
+      const u = new URL(raw);
+      if (originRefererMap.has(u.origin)) continue;
+      const cdnRef = getKnownCdnReferer(raw);
+      const ref = cdnRef || tabOriginRef || `${u.origin}/`;
+      originRefererMap.set(u.origin, ref);
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+
+  const entries = Array.from(originRefererMap.entries());
+  const signature = entries.map(([o, r]) => `${o}=>${r}`).sort().join('|');
+  if (signature === lastPreviewRulesSignature) {
+    return { ok: true, count: activePreviewRefererRuleIds.length, unchanged: true };
+  }
+
+  // Clear previously tracked IDs (plus any persisted IDs in our 90000..90999 band if SW restarted)
+  let removeIds = [...activePreviewRefererRuleIds];
+  if (typeof chrome.declarativeNetRequest.getSessionRules === 'function') {
+    try {
+      const existingRules = await chrome.declarativeNetRequest.getSessionRules();
+      if (Array.isArray(existingRules)) {
+        for (const r of existingRules) {
+          if (r && r.id >= PREVIEW_REFERER_RULE_MIN && r.id <= PREVIEW_REFERER_RULE_MAX) {
+            removeIds.push(r.id);
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  removeIds = Array.from(new Set(removeIds));
+
+  const addRules = [];
+  const nextIds = [];
+  let seq = PREVIEW_REFERER_RULE_MIN;
+  for (const [origin, ref] of entries) {
+    if (seq > PREVIEW_REFERER_RULE_MAX) break;
+    const ruleId = seq++;
+    nextIds.push(ruleId);
+    addRules.push({
+      id: ruleId,
+      priority: 50,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'Referer', operation: 'set', value: ref },
+          { header: 'Origin', operation: 'remove' }
+        ]
+      },
+      condition: {
+        urlFilter: `|${origin}/`,
+        tabIds: [-1],
+        resourceTypes: ['image', 'media']
+      }
+    });
+  }
+
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: removeIds,
+      addRules
+    });
+    activePreviewRefererRuleIds = nextIds;
+    lastPreviewRulesSignature = signature;
+    return { ok: true, count: nextIds.length };
+  } catch (err) {
+    return { ok: false, count: 0, error: (err && err.message) || '同步预览防盗链规则失败' };
+  }
+}
+
+async function clearPreviewRefererRules() {
+  if (!chrome.declarativeNetRequest || typeof chrome.declarativeNetRequest.updateSessionRules !== 'function') {
+    return;
+  }
+  const removeIds = [...activePreviewRefererRuleIds];
+  if (!removeIds.length) {
+    lastPreviewRulesSignature = '';
+    return;
+  }
+  activePreviewRefererRuleIds = [];
+  lastPreviewRulesSignature = '';
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: removeIds,
+      addRules: []
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Pick the best downloadable real video or stream for a hovered blob: <video> element
+ * from the same tab's captured media registry.
+ */
+function pickBestCapturedVideoForHover(items, hint = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const targetW = Number(hint.width || 0);
+  const targetH = Number(hint.height || 0);
+  const targetDur = Number(hint.duration || 0);
+
+  const directVideos = list.filter(
+    (it) =>
+      it &&
+      it.category === 'video' &&
+      !it.isSegment &&
+      typeof it.url === 'string' &&
+      /^https?:/i.test(it.url)
+  );
+
+  if (directVideos.length > 0) {
+    const scoreVideo = (it) => {
+      let s = 0;
+      if (it.isPlaying) s += 80;
+      const fmt = String(it.format || '').toUpperCase();
+      if (fmt === 'MP4' || fmt === 'WEBM' || fmt === 'MOV' || fmt === 'M4V') s += 20;
+      if (targetW > 0 && targetH > 0 && it.width > 0 && it.height > 0) {
+        if (Math.abs(it.width - targetW) <= 32 && Math.abs(it.height - targetH) <= 32) s += 45;
+      }
+      if (targetDur > 0 && it.duration > 0 && Math.abs(it.duration - targetDur) <= 2) {
+        s += 40;
+      }
+      if (Number(it.size || 0) >= 200 * 1024) s += 15;
+      return s;
+    };
+
+    directVideos.sort((a, b) => {
+      const diff = scoreVideo(b) - scoreVideo(a);
+      if (diff !== 0) return diff;
+      return (b.updatedAt || b.timestamp || 0) - (a.updatedAt || a.timestamp || 0);
+    });
+    return { kind: 'direct', item: directVideos[0], totalCandidates: directVideos.length };
+  }
+
+  const m3u8Streams = list
+    .filter(
+      (it) =>
+        it &&
+        (it.category === 'stream' || String(it.format || '').toUpperCase() === 'M3U8') &&
+        typeof it.url === 'string' &&
+        /^https?:/i.test(it.url) &&
+        (/\.m3u8?(\?|$|#)/i.test(it.url) || /mpegurl/i.test(it.mime || '') || String(it.format || '').toUpperCase() === 'M3U8')
+    )
+    .sort((a, b) => (b.updatedAt || b.timestamp || 0) - (a.updatedAt || a.timestamp || 0));
+
+  if (m3u8Streams.length > 0) {
+    return { kind: 'm3u8', item: m3u8Streams[0], totalCandidates: m3u8Streams.length };
+  }
+
+  return null;
 }
 
 function buildRefererStrategies(url, explicitReferer) {
@@ -2490,6 +2679,8 @@ const PRIVILEGED_MESSAGE_TYPES = new Set([
   'SET_TAB_UA_PRESET',
   'GET_TAB_UA_PRESET',
   'CLEAR_TAB_MEDIA',
+  'SYNC_PREVIEW_REFERER_RULES',
+  'CLEAR_PREVIEW_REFERER_RULES',
   'INSTALL_M3U8_HEADER_RULES',
   'REMOVE_M3U8_HEADER_RULES',
   AUDIO_MSG.AUDIO_TAB_GET_STATE,
@@ -2657,6 +2848,105 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const tab = sender.tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
         const rule = await toggleSiteUnlockForTab(tab);
         sendResponse({ ok: true, rule });
+        return;
+      }
+
+      case 'TOGGLE_HOVER_DOWNLOAD': {
+        try {
+          const cur = await loadSettings();
+          const nextEnabled =
+            typeof msg.enabled === 'boolean' ? msg.enabled : !Boolean(cur.showHoverDownload);
+          const updated = await saveSettings({ ...cur, showHoverDownload: nextEnabled });
+          const tabs = await chrome.tabs.query({});
+          for (const t of tabs) {
+            if (!t.id || !t.url || t.url.startsWith('chrome://') || t.url.startsWith('edge://')) continue;
+            const rule = resolveEffectiveUnlockRule(updated, t.url);
+            chrome.tabs.sendMessage(t.id, {
+              type: 'APPLY_UNLOCK_RULE',
+              rule,
+              settings: updated
+            }).catch(() => {});
+          }
+          sendResponse({ ok: true, showHoverDownload: updated.showHoverDownload, settings: updated });
+        } catch (err) {
+          sendResponse({ ok: false, error: (err && err.message) || '切换悬停下载开关失败' });
+        }
+        return;
+      }
+
+      case 'RESOLVE_HOVER_VIDEO_DOWNLOAD': {
+        try {
+          const tabId = sender && sender.tab ? sender.tab.id : null;
+          if (tabId == null) {
+            sendResponse({ ok: false, error: '无法定位当前标签页' });
+            return;
+          }
+          const map = await ensureTabStoreLoaded(tabId);
+          const items = Array.from(map.values());
+          const match = pickBestCapturedVideoForHover(items, {
+            width: msg.width,
+            height: msg.height,
+            duration: msg.duration
+          });
+          if (match && match.kind === 'direct' && match.item) {
+            const vidItem = match.item;
+            const filename = vidItem.filenameHint || deriveFilename(vidItem.url, vidItem, 'lumina_video');
+            const dl = await downloadWithAntiHotlink(
+              {
+                url: vidItem.url,
+                filename,
+                referer: (sender.tab && sender.tab.url) || msg.referer || '',
+                item: vidItem,
+                tabMeta: {
+                  url: (sender.tab && sender.tab.url) || msg.referer || '',
+                  title: (sender.tab && sender.tab.title) || msg.pageTitle || ''
+                },
+                batchIndex: 1
+              },
+              sender
+            );
+            sendResponse({
+              ok: true,
+              mode: 'direct',
+              downloadId: dl.downloadId,
+              filename: dl.filename,
+              totalCandidates: match.totalCandidates
+            });
+            return;
+          }
+          if (match && match.kind === 'm3u8' && match.item) {
+            sendResponse({
+              ok: true,
+              mode: 'm3u8',
+              streamUrl: match.item.url,
+              totalCandidates: match.totalCandidates
+            });
+            return;
+          }
+          sendResponse({
+            ok: false,
+            mode: 'none',
+            error: '暂未捕获到该视频直链，请在右侧面板中查看或等待视频缓冲后重试'
+          });
+        } catch (err) {
+          sendResponse({ ok: false, error: (err && err.message) || '解析视频流失败' });
+        }
+        return;
+      }
+
+      case 'SYNC_PREVIEW_REFERER_RULES': {
+        try {
+          const res = await syncPreviewRefererRules(msg.tabUrl || '', msg.urls || []);
+          sendResponse(res);
+        } catch (err) {
+          sendResponse({ ok: false, error: (err && err.message) || '同步预览防盗链规则失败' });
+        }
+        return;
+      }
+
+      case 'CLEAR_PREVIEW_REFERER_RULES': {
+        await clearPreviewRefererRules();
+        sendResponse({ ok: true });
         return;
       }
 
