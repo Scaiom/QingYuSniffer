@@ -307,8 +307,8 @@ html[data-theme="light"] .chip-toggle.global-chip.on {
 
 .segmented {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 3px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
   padding: 3px;
   border-radius: 11px;
   background: var(--seg-track);
@@ -320,15 +320,15 @@ html[data-theme="light"] .chip-toggle.global-chip.on {
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 6px 4px;
+  padding: 5.5px 2px;
   border-radius: 8px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   white-space: nowrap;
   transition: all 0.18s var(--ease-spring);
 }
@@ -512,6 +512,11 @@ html[data-theme="light"] .mini-chip.on {
   box-shadow: 0 0 0 2px var(--accent-blue-soft), var(--shadow-card);
 }
 
+.media-card.is-active-playing {
+  border-color: rgba(48, 209, 88, 0.58);
+  box-shadow: 0 0 0 2px rgba(48, 209, 88, 0.18), var(--shadow-card);
+}
+
 .card-thumb {
   position: relative;
   width: 100%;
@@ -686,12 +691,29 @@ html[data-theme="light"] .mini-chip.on {
   position: absolute;
   top: 7px;
   left: 33px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(135deg, rgba(48, 209, 88, 0.92), rgba(16, 185, 129, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px);
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(48, 209, 88, 0.35);
+}
+
+.thumb-variant-pill {
+  position: absolute;
+  top: 7px;
+  right: 7px;
   padding: 1.5px 6px;
   border-radius: 999px;
   font-size: 9.5px;
   font-weight: 650;
   color: #fff;
-  background: rgba(48, 209, 88, 0.86);
+  background: rgba(94, 92, 230, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.24);
   backdrop-filter: blur(8px);
   z-index: 4;
@@ -703,12 +725,12 @@ html[data-theme="light"] .mini-chip.on {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.22);
-  z-index: 4;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.24);
+  z-index: 5;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, height 0.12s ease;
 }
 
 .media-card.is-hover-playing .thumb-progress,
@@ -716,11 +738,88 @@ html[data-theme="light"] .mini-chip.on {
   opacity: 1;
 }
 
+.media-card.is-scrubbing .thumb-progress {
+  height: 6px;
+}
+
 .thumb-progress-fill {
   width: 0%;
   height: 100%;
   background: linear-gradient(90deg, #0a84ff, #5ac8fa);
-  transition: width 0.12s linear;
+  transition: width 0.08s linear;
+}
+
+.thumb-scrub-tip {
+  position: absolute;
+  bottom: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(12, 12, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  z-index: 6;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+
+.media-card.is-scrubbing .thumb-scrub-tip {
+  opacity: 1;
+}
+
+.fmt-badge.fmt-audio {
+  background: linear-gradient(135deg, rgba(175, 82, 222, 0.9), rgba(255, 55, 95, 0.88));
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.inline-badge.audio {
+  background: rgba(175, 82, 222, 0.2);
+  color: #d08bff;
+}
+
+.btn.is-downloaded {
+  background: rgba(48, 209, 88, 0.2) !important;
+  border-color: rgba(48, 209, 88, 0.48) !important;
+  color: #30d158 !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="light"] .btn.is-downloaded {
+  background: rgba(40, 205, 65, 0.15) !important;
+  color: #168a3d !important;
+}
+
+.lb-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.lb-nav-btn {
+  width: 26px;
+  height: 26px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.variant-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.preview-stage audio {
+  width: min(92%, 380px);
+  outline: none;
 }
 
 .thumb-placeholder {

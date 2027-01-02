@@ -28,6 +28,8 @@
   const UrlCleaner = globalThis.LuminaUrlCleaner;
   const UaPresets = globalThis.LuminaUaPresets;
   const AssetPreviewer = globalThis.LuminaAssetPreviewer;
+  const MediaIntel = globalThis.LuminaMediaIntel;
+  const ZipBuilder = globalThis.LuminaZipBuilder;
 
   const isSidePanel = new URLSearchParams(location.search).get('mode') === 'sidepanel';
   document.body.classList.toggle('mode-sidepanel', isSidePanel);
@@ -39,8 +41,14 @@
   let settings = null;
   let effectiveRule = null;
   let allItems = [];
+  let activeVideoSnapshot = null;
+  let activePlayingVideoKey = '';
+  let currentRenderedItems = [];
+  let currentLightboxIndex = -1;
+  let dashPairByVideoKey = new Map();
   let selectedKeys = new Set();
-  let currentTab = 'all'; // 'all' | 'video' | 'image' | 'exotic' | 'devtools' | 'settings'
+  const downloadedKeys = new Set();
+  let currentTab = 'all'; // 'all' | 'video' | 'audio' | 'image' | 'exotic' | 'devtools' | 'settings'
   let lastNonSettingsTab = 'all';
   let toolboxFilter = 'all'; // 'all' | 'audio' | 'linkua' | 'editor'
   let searchQuery = '';
@@ -91,6 +99,7 @@
   const sortSelect = $('sortSelect');
   const btnViewToggle = $('btnViewToggle');
   const chipHideTiny = $('chipHideTiny');
+  const chipDedupe = $('chipDedupe');
   const chipHideSegments = $('chipHideSegments');
   const chipOnlyAsset3d = $('chipOnlyAsset3d');
   const chipHoverDownload = $('chipHoverDownload');
@@ -181,18 +190,51 @@
     return deriveFilename(item.url, item);
   }
 
+  function isDashMpdItem(item) {
+    if (!item || !item.url) return false;
+    return (
+      String(item.format || '').toUpperCase() === 'MPD' ||
+      /\.mpd(\?|$|#)/i.test(item.url) ||
+      /dash\+xml/i.test(item.mime || '')
+    );
+  }
+
+  function refreshDashPairMap() {
+    dashPairByVideoKey = new Map();
+    if (!MediaIntel || typeof MediaIntel.pairDashAudioVideoTracks !== 'function') return;
+    const pairs = MediaIntel.pairDashAudioVideoTracks(allItems);
+    for (const pair of pairs) {
+      if (pair && pair.video && pair.video.key) {
+        dashPairByVideoKey.set(pair.video.key, pair);
+      }
+    }
+  }
+
   function getFilteredItems() {
     const q = searchQuery.trim().toLowerCase();
     const threshold = Number((settings && settings.tinyThreshold) || 64);
     const hideTiny = Boolean(settings && settings.hideTinyImages);
+    const dedupeEnabled = !settings || settings.dedupeSimilarImages !== false;
 
-    const list = allItems.filter((item) => {
+    refreshDashPairMap();
+    const baseItems =
+      MediaIntel && typeof MediaIntel.groupAndDedupeMediaItems === 'function'
+        ? MediaIntel.groupAndDedupeMediaItems(allItems, dedupeEnabled)
+        : allItems;
+
+    activePlayingVideoKey =
+      MediaIntel && typeof MediaIntel.findActivePlayingVideoKey === 'function'
+        ? MediaIntel.findActivePlayingVideoKey(baseItems, activeVideoSnapshot)
+        : '';
+
+    const list = baseItems.filter((item) => {
       if (currentTab === 'video' && item.category !== 'video' && item.category !== 'stream') return false;
+      if (currentTab === 'audio' && item.category !== 'audio') return false;
       if (currentTab === 'image' && item.category !== 'image') return false;
       if (currentTab === 'exotic' && !item.exotic && item.category !== 'stream' && item.category !== 'asset3d') return false;
 
       if (onlyAsset3d && item.category !== 'asset3d') return false;
-      if (hideSegments && item.isSegment) return false;
+      if (hideSegments && item.isSegment && !dashPairByVideoKey.has(item.key)) return false;
 
       if (hideTiny && item.category === 'image' && !item.isVirtual) {
         const w = item.width || 0;
@@ -208,13 +250,17 @@
     });
 
     list.sort((a, b) => {
+      // Pin the webpage's currently playing video right at the top when using default sort
+      if (sortBy === 'time' && activePlayingVideoKey) {
+        if (a.key === activePlayingVideoKey && b.key !== activePlayingVideoKey) return -1;
+        if (b.key === activePlayingVideoKey && a.key !== activePlayingVideoKey) return 1;
+      }
       if (sortBy === 'size') {
         return (b.size || 0) - (a.size || 0) || (b.width * b.height) - (a.width * a.height);
       }
       if (sortBy === 'res') {
         return (b.width * b.height) - (a.width * a.height) || (b.size || 0) - (a.size || 0);
       }
-      // Default: prioritize streams & videos slightly if timestamps are close, otherwise newest first
       return (b.updatedAt || b.timestamp || 0) - (a.updatedAt || a.timestamp || 0);
     });
 
@@ -222,21 +268,30 @@
   }
 
   function updateCounters() {
+    const dedupeEnabled = !settings || settings.dedupeSimilarImages !== false;
+    const countedItems =
+      MediaIntel && typeof MediaIntel.groupAndDedupeMediaItems === 'function'
+        ? MediaIntel.groupAndDedupeMediaItems(allItems, dedupeEnabled)
+        : allItems;
     let videos = 0;
+    let audios = 0;
     let images = 0;
     let exotic = 0;
     let asset3dCount = 0;
     let visibleTotal = 0;
-    for (const item of allItems) {
-      if (hideSegments && item.isSegment) continue;
+    for (const item of countedItems) {
+      if (hideSegments && item.isSegment && !dashPairByVideoKey.has(item.key)) continue;
       visibleTotal++;
       if (item.category === 'video' || item.category === 'stream') videos++;
+      else if (item.category === 'audio') audios++;
       else if (item.category === 'asset3d') asset3dCount++;
       else images++;
       if (item.exotic || item.category === 'stream' || item.category === 'asset3d') exotic++;
     }
     $('cntAll').textContent = String(visibleTotal);
     $('cntVideo').textContent = String(videos);
+    const cntAudioEl = $('cntAudio');
+    if (cntAudioEl) cntAudioEl.textContent = String(audios);
     $('cntImage').textContent = String(images);
     $('cntExotic').textContent = String(exotic);
     if (chipOnlyAsset3d) {
@@ -308,6 +363,7 @@
       return item.assetKind === 'animation' ? 'fmt-anim' : 'fmt-3d';
     }
     if (item.category === 'stream') return 'fmt-stream';
+    if (item.category === 'audio') return 'fmt-audio';
     if (item.isVirtual || item.isBlob || item.format === 'SVG' || item.format === 'CANVAS') return 'fmt-virtual';
     if (item.category === 'video') return 'fmt-video';
     if (item.exotic) return 'fmt-exotic';
@@ -317,6 +373,7 @@
   function getInlineBadgeClass(item) {
     if (item.category === 'asset3d') return item.assetKind === 'animation' ? 'anim' : 'asset3d';
     if (item.category === 'stream') return 'stream';
+    if (item.category === 'audio') return 'audio';
     if (item.exotic) return 'exotic';
     return '';
   }
@@ -927,15 +984,38 @@
   }
 
   function syncHoverDownloadUi() {
-    const enabled = Boolean(settings && settings.showHoverDownload);
+    const globalEnabled = Boolean(settings && settings.showHoverDownload);
+    const siteBlocked = Boolean(activeHost && settings && settings.hoverDisabledHosts && settings.hoverDisabledHosts[activeHost]);
+    const effectiveOn = globalEnabled && !siteBlocked;
     if (chipHoverDownload) {
-      chipHoverDownload.classList.toggle('on', enabled);
-      chipHoverDownload.title = enabled
+      chipHoverDownload.classList.toggle('on', effectiveOn);
+      chipHoverDownload.textContent = siteBlocked ? '悬停(本站屏蔽)' : '悬停下载';
+      chipHoverDownload.title = siteBlocked
+        ? `当前站点 (${activeHost}) 已屏蔽悬停下载条，点击立即恢复`
+        : effectiveOn
         ? '网页图片/视频悬停快捷下载框：已开启（点击关闭）'
         : '网页图片/视频悬停快捷下载框：已关闭（点击开启）';
     }
+    if (chipDedupe) {
+      const dedupeOn = !settings || settings.dedupeSimilarImages !== false;
+      chipDedupe.classList.toggle('on', dedupeOn);
+    }
     const optHover = $('optHoverDownload');
-    if (optHover) optHover.checked = enabled;
+    if (optHover) optHover.checked = globalEnabled;
+  }
+
+  function markItemDownloaded(key) {
+    if (!key) return;
+    downloadedKeys.add(key);
+    const nodes = mediaContainer.querySelectorAll(`[data-key]`);
+    for (const n of nodes) {
+      if (n.dataset.key !== key) continue;
+      const dlBtn = n.querySelector('[data-action="download"]');
+      if (dlBtn) {
+        dlBtn.classList.add('is-downloaded');
+        dlBtn.textContent = '✓ 已下载';
+      }
+    }
   }
 
   function renderMedia() {
@@ -987,6 +1067,7 @@
     }
 
     const items = getFilteredItems();
+    currentRenderedItems = items;
     if (!items.length) {
       clearMediaContainerSafely();
       mediaContainer.innerHTML = `
@@ -1042,12 +1123,18 @@
 
   function createGridCardElement(item) {
     const selected = selectedKeys.has(item.key);
+    const isDownloaded = downloadedKeys.has(item.key);
+    const isActivePlaying = Boolean(activePlayingVideoKey && item.key === activePlayingVideoKey);
     const name = getDisplayName(item);
     const meta = buildMetaSummary(item);
     const isStream = isM3u8StreamItem(item);
+    const isDashMpd = isDashMpdItem(item);
+    const dashPair = dashPairByVideoKey.get(item.key) || null;
+    const isDashMergeable = Boolean(isDashMpd || dashPair);
     const relatedForBlob = isMediaSourceBlobCandidate(item) ? resolveRelatedStreamForBlob(item, allItems) : null;
     const isBlobLinkedM3u8 = Boolean(relatedForBlob && relatedForBlob.kind === 'm3u8');
     const isImg = item.category === 'image';
+    const isAudio = item.category === 'audio';
     const isAsset3d = item.category === 'asset3d';
     const canVideoPreview = isDirectPreviewableVideo(item);
     const previewSrc = resolvePreviewSrcForItem(item);
@@ -1060,6 +1147,10 @@
         ? item.assetKind === 'animation'
           ? '动效资产 · 点击播放'
           : '3D 模型 · 点击旋转预览'
+        : isAudio
+        ? '音频轨 · 点击试听下载'
+        : isDashMergeable
+        ? 'DASH 音画分离 · 点击合并'
         : item.category === 'stream'
         ? '流媒体清单'
         : isBlobLinkedM3u8
@@ -1071,7 +1162,7 @@
         : '特殊格式原件';
       thumbInner = `
         <div class="thumb-placeholder">
-          <div class="big-fmt">${escapeHtml(item.format)}</div>
+          <div class="big-fmt">${isAudio ? '♪ ' : ''}${escapeHtml(item.format)}</div>
           <div class="sub-hint">${placeholderSub}</div>
         </div>
       `;
@@ -1080,6 +1171,8 @@
     const playOverlay =
       item.category === 'video' || item.category === 'stream'
         ? '<div class="play-overlay">▶</div>'
+        : isAudio
+        ? '<div class="play-overlay">♪</div>'
         : isAsset3d
         ? `<div class="play-overlay play-overlay-3d">${item.assetKind === 'animation' ? '▶' : '3D'}</div>`
         : '';
@@ -1087,15 +1180,29 @@
     const videoHoverControls = canVideoPreview
       ? `<button class="thumb-mute-btn" type="button" data-action="toggle-mute" title="开启或静音悬停预览声音">🔇</button>
          <span class="thumb-loading-badge">加载中</span>
+         <div class="thumb-scrub-tip">0:00</div>
          <div class="thumb-progress"><div class="thumb-progress-fill"></div></div>`
       : '';
 
-    const livePill = item.isPlaying ? '<span class="thumb-live-pill">正在播放</span>' : '';
+    const livePill = isActivePlaying
+      ? '<span class="thumb-live-pill">当前正在看</span>'
+      : item.isPlaying
+      ? '<span class="thumb-live-pill">正在播放</span>'
+      : '';
+
+    const variantPill =
+      !canVideoPreview && (item.variantCount > 1 || item.originalUrl)
+        ? `<span class="thumb-variant-pill">${item.variantCount > 1 ? `含${item.variantCount}档` : 'HD原图'}</span>`
+        : '';
 
     const typeLabel = isAsset3d
       ? item.assetKind === 'animation'
         ? '前端动效'
         : '3D 模型'
+      : isAudio
+      ? '音频'
+      : isDashMergeable
+      ? 'DASH 双轨'
       : isBlobLinkedM3u8
       ? '关联流'
       : item.exotic
@@ -1106,14 +1213,19 @@
 
     const subSourceText = isBlobLinkedM3u8
       ? 'MediaSource · 关联 M3U8'
+      : isDashMergeable
+      ? '已配对独立音频轨'
       : item.mime || item.source || 'detected';
+
+    const dlBtnLabel = isDownloaded ? '✓ 已下载' : item.originalUrl ? '下原图' : '下载';
 
     const tpl = document.createElement('template');
     tpl.innerHTML = `
-      <article class="media-card ${selected ? 'selected' : ''} ${previewSrc ? 'has-poster-img' : ''}" data-key="${escapeHtml(item.key)}" data-video-preview="${canVideoPreview ? '1' : '0'}" data-blob-m3u8="${isBlobLinkedM3u8 ? '1' : '0'}">
+      <article class="media-card ${selected ? 'selected' : ''} ${isActivePlaying ? 'is-active-playing' : ''} ${previewSrc ? 'has-poster-img' : ''}" data-key="${escapeHtml(item.key)}" data-video-preview="${canVideoPreview ? '1' : '0'}" data-blob-m3u8="${isBlobLinkedM3u8 ? '1' : '0'}" data-dash-merge="${isDashMergeable ? '1' : '0'}">
         <div class="card-thumb" data-action="preview">
           <button class="card-check" type="button" data-action="select" title="选择">${selected ? '✓' : ''}</button>
           ${livePill}
+          ${variantPill}
           ${thumbInner}
           ${playOverlay}
           ${videoHoverControls}
@@ -1130,9 +1242,11 @@
             ${
               isStream
                 ? `<button class="btn btn-stream btn-grow" data-action="m3u8" type="button">解析合并</button>`
+                : isDashMergeable
+                ? `<button class="btn btn-stream btn-grow" data-action="dash-merge" type="button" title="查看并下载/合并 DASH 音视频双轨">音画合并</button>`
                 : isBlobLinkedM3u8
                 ? `<button class="btn btn-stream btn-grow" data-action="blob-stream" type="button" title="已自动关联本页 M3U8 流，点击合并下载">合并下载</button>`
-                : `<button class="btn btn-primary btn-grow" data-action="download" type="button">下载</button>`
+                : `<button class="btn btn-primary btn-grow ${isDownloaded ? 'is-downloaded' : ''}" data-action="download" type="button">${dlBtnLabel}</button>`
             }
             ${
               isImg
@@ -1141,6 +1255,7 @@
                 ? `<button class="btn" data-action="preview" type="button" title="打开交互式 3D / 动效灯箱预览">预览</button>`
                 : ''
             }
+            <button class="btn btn-icon-sm" data-action="locate" type="button" title="在网页中闪烁高亮定位此元素">◎</button>
             <button class="btn btn-icon-sm" data-action="copy" type="button" title="复制链接">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2"></rect>
@@ -1163,7 +1278,39 @@
           const liveItem = getCardItemByKey(item.key) || item;
           handleVideoThumbEnter(cardEl, liveItem);
         });
+        thumbEl.addEventListener('mousemove', (ev) => {
+          if (!activePlayingState || activePlayingState.key !== item.key) {
+            cardEl.classList.remove('is-scrubbing');
+            return;
+          }
+          const video = activePlayingState.videoEl;
+          if (!video || !Number.isFinite(video.duration) || video.duration <= 0.5) return;
+          const rect = thumbEl.getBoundingClientRect();
+          const distFromBottom = rect.bottom - ev.clientY;
+          // Bottom 26px strip acts as instant scrub bar (slide horizontally to skim full video!)
+          if (distFromBottom >= 0 && distFromBottom <= 26) {
+            const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(rect.width, 1)));
+            const targetSec = ratio * video.duration;
+            cardEl.classList.add('is-scrubbing');
+            try {
+              if (Math.abs(video.currentTime - targetSec) > 0.12) {
+                video.currentTime = targetSec;
+              }
+            } catch {}
+            const fill = cardEl.querySelector('.thumb-progress-fill');
+            if (fill) fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+            const tip = cardEl.querySelector('.thumb-scrub-tip');
+            if (tip) {
+              tip.textContent = `${formatDuration(targetSec) || '0:00'} / ${formatDuration(video.duration)}`;
+              const clampedPct = Math.max(16, Math.min(84, ratio * 100));
+              tip.style.left = `${clampedPct.toFixed(1)}%`;
+            }
+          } else if (cardEl.classList.contains('is-scrubbing')) {
+            cardEl.classList.remove('is-scrubbing');
+          }
+        });
         thumbEl.addEventListener('mouseleave', () => {
+          cardEl.classList.remove('is-scrubbing');
           handleVideoThumbLeave(cardEl, item.key);
         });
       }
@@ -1179,9 +1326,18 @@
 
   function patchExistingGridCard(cardEl, item) {
     const selected = selectedKeys.has(item.key);
+    const isActivePlaying = Boolean(activePlayingVideoKey && item.key === activePlayingVideoKey);
     cardEl.classList.toggle('selected', selected);
+    cardEl.classList.toggle('is-active-playing', isActivePlaying);
     const chk = cardEl.querySelector('.card-check');
     if (chk) chk.textContent = selected ? '✓' : '';
+
+    const dlBtn = cardEl.querySelector('[data-action="download"]');
+    if (dlBtn) {
+      const done = downloadedKeys.has(item.key);
+      dlBtn.classList.toggle('is-downloaded', done);
+      dlBtn.textContent = done ? '✓ 已下载' : item.originalUrl ? '下原图' : '下载';
+    }
 
     const name = getDisplayName(item);
     const nameEl = cardEl.querySelector('.card-name');
@@ -1227,25 +1383,32 @@
       }
     }
 
+    const showLiveText = isActivePlaying ? '当前正在看' : item.isPlaying ? '正在播放' : '';
     const existingLive = cardEl.querySelector('.thumb-live-pill');
-    if (item.isPlaying && !existingLive) {
-      const thumb = cardEl.querySelector('.card-thumb');
-      if (thumb) {
-        const lp = document.createElement('span');
-        lp.className = 'thumb-live-pill';
-        lp.textContent = '正在播放';
-        thumb.appendChild(lp);
+    if (showLiveText) {
+      if (existingLive) {
+        if (existingLive.textContent !== showLiveText) existingLive.textContent = showLiveText;
+      } else {
+        const thumb = cardEl.querySelector('.card-thumb');
+        if (thumb) {
+          const lp = document.createElement('span');
+          lp.className = 'thumb-live-pill';
+          lp.textContent = showLiveText;
+          thumb.appendChild(lp);
+        }
       }
-    } else if (!item.isPlaying && existingLive) {
+    } else if (existingLive) {
       existingLive.remove();
     }
   }
 
   function createListRowElement(item) {
     const selected = selectedKeys.has(item.key);
+    const isDownloaded = downloadedKeys.has(item.key);
     const name = getDisplayName(item);
     const meta = buildMetaSummary(item);
     const isStream = isM3u8StreamItem(item);
+    const isDashMergeable = Boolean(isDashMpdItem(item) || dashPairByVideoKey.has(item.key));
     const relatedForBlob = isMediaSourceBlobCandidate(item) ? resolveRelatedStreamForBlob(item, allItems) : null;
     const isBlobLinkedM3u8 = Boolean(relatedForBlob && relatedForBlob.kind === 'm3u8');
     const isImg = item.category === 'image';
@@ -1256,7 +1419,7 @@
 
     const tpl = document.createElement('template');
     tpl.innerHTML = `
-      <div class="media-row ${selected ? 'selected' : ''} ${previewSrc ? 'has-poster-img' : ''}" data-key="${escapeHtml(item.key)}" data-video-preview="${canVideoPreview ? '1' : '0'}" data-blob-m3u8="${isBlobLinkedM3u8 ? '1' : '0'}">
+      <div class="media-row ${selected ? 'selected' : ''} ${previewSrc ? 'has-poster-img' : ''}" data-key="${escapeHtml(item.key)}" data-video-preview="${canVideoPreview ? '1' : '0'}" data-blob-m3u8="${isBlobLinkedM3u8 ? '1' : '0'}" data-dash-merge="${isDashMergeable ? '1' : '0'}">
         <input type="checkbox" data-action="select" ${selected ? 'checked' : ''} />
         <div class="row-thumb" data-action="preview">
           ${
@@ -1271,18 +1434,21 @@
           <div class="row-meta">
             <span class="inline-badge ${inlineCls}">${escapeHtml(item.format)}</span>
             <span class="row-meta-summary">${escapeHtml(meta)}</span>
-            <span>${escapeHtml(isBlobLinkedM3u8 ? '关联 M3U8' : item.source || '')}</span>
+            <span>${escapeHtml(isBlobLinkedM3u8 ? '关联 M3U8' : isDashMergeable ? 'DASH 双轨' : item.source || '')}</span>
           </div>
         </div>
         <div class="card-actions">
           ${
             isStream
               ? `<button class="btn btn-stream" data-action="m3u8" type="button">合并</button>`
+              : isDashMergeable
+              ? `<button class="btn btn-stream" data-action="dash-merge" type="button">合并</button>`
               : isBlobLinkedM3u8
               ? `<button class="btn btn-stream" data-action="blob-stream" type="button" title="已自动关联本页 M3U8 流">合并</button>`
-              : `<button class="btn btn-primary" data-action="download" type="button">下载</button>`
+              : `<button class="btn btn-primary ${isDownloaded ? 'is-downloaded' : ''}" data-action="download" type="button">${isDownloaded ? '✓ 已下载' : '下载'}</button>`
           }
           ${isImg ? `<button class="btn" data-action="to-png" type="button">PNG</button>` : isAsset3d ? `<button class="btn" data-action="preview" type="button">预览</button>` : ''}
+          <button class="btn btn-icon-sm" data-action="locate" type="button" title="在网页中定位">◎</button>
           <button class="btn btn-icon-sm" data-action="copy" type="button" title="复制链接">⧉</button>
         </div>
       </div>
@@ -1369,7 +1535,8 @@
         // If a blob card just got linked to an M3U8 stream, recreate its action button cleanly
         const related = isMediaSourceBlobCandidate(item) ? resolveRelatedStreamForBlob(item, allItems) : null;
         const nowBlobM3u8 = related && related.kind === 'm3u8' ? '1' : '0';
-        if (node.dataset.blobM3u8 !== nowBlobM3u8) {
+        const nowDashMerge = isDashMpdItem(item) || dashPairByVideoKey.has(item.key) ? '1' : '0';
+        if (node.dataset.blobM3u8 !== nowBlobM3u8 || node.dataset.dashMerge !== nowDashMerge) {
           const replacement = createNode(item);
           cleanupRemovedCard(node);
           node.replaceWith(replacement);
@@ -1477,14 +1644,21 @@
 
       const resp = await chrome.runtime.sendMessage({
         type: 'DOWNLOAD_MEDIA',
-        url: item.url,
+        url: item.originalUrl && (!settings || settings.dedupeSimilarImages !== false) && !opts.useExactUrl ? item.originalUrl : item.url,
         filename,
         item,
         tabMeta,
         batchIndex,
         tabId: activeTab ? activeTab.id : undefined
       });
-      if (!resp || !resp.ok) throw new Error((resp && resp.error) || '下载失败');
+      if (!resp || !resp.ok) {
+        // If upgraded original URL failed (e.g. CDN signature mismatch), transparently retry captured URL
+        if (item.originalUrl && !opts.useExactUrl && item.originalUrl !== item.url) {
+          return downloadItemOriginal(item, batchIndex, { ...opts, useExactUrl: true });
+        }
+        throw new Error((resp && resp.error) || '下载失败');
+      }
+      markItemDownloaded(item.key);
       if (!isBatch) showToast(`已开始下载 ${resp.filename || filename}`);
       return { ok: true };
     } catch (err) {
@@ -1515,9 +1689,209 @@
         tabId: activeTab ? activeTab.id : undefined
       });
       if (!resp || !resp.ok) throw new Error((resp && resp.error) || '保存失败');
+      markItemDownloaded(item.key);
       showToast(`已转为 ${targetFmt.toUpperCase()} (${res.width}×${res.height})`);
     } catch (err) {
       showToast(err.message || '格式转换失败');
+    }
+  }
+
+  async function locateItemInPage(item) {
+    if (!activeTab || isRestrictedUrl(activeTab.url)) {
+      showToast('当前页面不支持定位');
+      return;
+    }
+    const resp = await chrome.runtime
+      .sendMessage({
+        type: 'HIGHLIGHT_MEDIA_IN_PAGE',
+        tabId: activeTab.id,
+        url: item.url,
+        poster: item.poster || '',
+        category: item.category || '',
+        isActiveVideo: Boolean(activePlayingVideoKey && item.key === activePlayingVideoKey)
+      })
+      .catch(() => null);
+    if (resp && resp.ok) {
+      showToast('已在网页中高亮定位该媒体');
+    } else {
+      showToast((resp && resp.error) || '未在当前可见网页中找到该元素');
+    }
+  }
+
+  async function fetchItemBinaryForZip(item) {
+    const filename = item.filenameHint || deriveFilename(item.url, item);
+    if (item.url.startsWith('data:')) {
+      return { name: filename, data: ZipBuilder.dataUrlToUint8Array(item.url) };
+    }
+    if (item.url.startsWith('virtual:') || item.url.startsWith('blob:')) {
+      const dataUrl = await resolveImageDataUrl(item, activeTab ? activeTab.id : undefined, activeTab && activeTab.url);
+      return { name: filename, data: ZipBuilder.dataUrlToUint8Array(dataUrl) };
+    }
+    const targetUrl =
+      item.category === 'image' && item.originalUrl && (!settings || settings.dedupeSimilarImages !== false)
+        ? item.originalUrl
+        : item.url;
+    let resp = await chrome.runtime.sendMessage({
+      type: 'FETCH_AS_DATA_URL',
+      url: targetUrl,
+      referer: activeTab && activeTab.url
+    });
+    if ((!resp || !resp.ok || !resp.dataUrl) && targetUrl !== item.url) {
+      resp = await chrome.runtime.sendMessage({
+        type: 'FETCH_AS_DATA_URL',
+        url: item.url,
+        referer: activeTab && activeTab.url
+      });
+    }
+    if (!resp || !resp.ok || !resp.dataUrl) {
+      throw new Error((resp && resp.error) || '拉取失败');
+    }
+    return { name: filename, data: ZipBuilder.dataUrlToUint8Array(resp.dataUrl) };
+  }
+
+  async function batchDownloadAsZip(chosen) {
+    if (!ZipBuilder || typeof ZipBuilder.createZipArchive !== 'function') {
+      showToast('ZIP 打包引擎未就绪');
+      return;
+    }
+    const candidates = chosen.filter((it) => it && !isM3u8StreamItem(it) && !isDashMpdItem(it));
+    if (!candidates.length) {
+      showToast('所选资源均为流媒体清单，请单独点击合并下载');
+      return;
+    }
+    showToast(`正在抓取 ${candidates.length} 项并打包 ZIP...`, 4000);
+    const entries = [];
+    let failed = 0;
+    const queue = candidates.slice();
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur) break;
+        try {
+          const entry = await fetchItemBinaryForZip(cur);
+          if (entry && entry.data && entry.data.byteLength > 0) {
+            entries.push({ ...entry, key: cur.key });
+          } else {
+            failed++;
+          }
+        } catch {
+          failed++;
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    if (!entries.length) {
+      showToast('未能成功提取所选文件，请尝试单条下载', 3600);
+      return;
+    }
+    const zipBytes = ZipBuilder.createZipArchive(entries);
+    const blob = new Blob([zipBytes], { type: 'application/zip' });
+    const blobUrl = URL.createObjectURL(blob);
+    const hostPart = (activeHost || 'media').replace(/[^a-z0-9._-]/gi, '_');
+    const ts = new Date().toISOString().replace(/[:.T-]/g, '').slice(0, 12);
+    const zipName = `轻羽嗅探_${hostPart}_${entries.length}项_${ts}.zip`;
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'DOWNLOAD_MEDIA',
+        url: blobUrl,
+        filename: zipName,
+        useSmartPath: false,
+        tabMeta: buildCurrentTabMeta(),
+        tabId: activeTab ? activeTab.id : undefined
+      });
+      if (!resp || !resp.ok) throw new Error((resp && resp.error) || '保存 ZIP 失败');
+      for (const e of entries) markItemDownloaded(e.key);
+      showToast(
+        failed > 0
+          ? `已打包下载 ${entries.length} 项（${failed} 项受限跳过）`
+          : `已无损打包 ${entries.length} 项为 ${zipName}`,
+        4000
+      );
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    }
+  }
+
+  async function openDashMergeModal(item) {
+    const body = $('m3u8Body');
+    const foot = $('m3u8Footer');
+    const modalHeadTitle = m3u8Modal.querySelector('.modal-title');
+    if (modalHeadTitle) modalHeadTitle.textContent = 'DASH 音画双轨解析与合并';
+    const pageReferer = activeTab && activeTab.url ? activeTab.url : '';
+    const pair = dashPairByVideoKey.get(item.key) || null;
+    m3u8Modal.classList.add('open');
+
+    if (pair && pair.video && pair.audio) {
+      const cmd = MediaIntel.buildDashFfmpegCommand(pair.video.url, pair.audio.url, getDisplayName(pair.video), pageReferer);
+      body.innerHTML = `
+        <div class="meta-grid">
+          <div class="meta-cell"><div class="meta-cell-k">视频轨</div><div class="meta-cell-v">${escapeHtml(pair.video.format)} · ${formatBytes(pair.video.size) || '流媒体'}</div></div>
+          <div class="meta-cell"><div class="meta-cell-k">已配对音频轨</div><div class="meta-cell-v">${escapeHtml(pair.audio.format)} · ${formatBytes(pair.audio.size) || '流媒体'}</div></div>
+        </div>
+        <div class="setting-hint">已自动配对同源分离音画轨，可一键打包双轨 ZIP 或复制 FFmpeg 无损混流命令：</div>
+        <div class="url-box">${escapeHtml(cmd)}</div>
+      `;
+      foot.innerHTML = `
+        <button id="dashCopyFfmpeg" class="btn" type="button">复制 FFmpeg 合并命令</button>
+        <button id="dashZipPair" class="btn btn-stream" type="button">双轨打包 ZIP</button>
+        <button id="dashDlBoth" class="btn btn-primary" type="button">一键下载双轨</button>
+      `;
+      $('dashCopyFfmpeg').addEventListener('click', () => copyText(cmd, '已复制 DASH 无损合并 FFmpeg 命令'));
+      $('dashZipPair').addEventListener('click', () => batchDownloadAsZip([pair.video, pair.audio]));
+      $('dashDlBoth').addEventListener('click', async () => {
+        await downloadItemOriginal(pair.video, 1);
+        await new Promise((r) => setTimeout(r, 200));
+        await downloadItemOriginal(pair.audio, 2);
+      });
+      return;
+    }
+
+    body.innerHTML = `<div class="setting-hint">正在解析 DASH (MPD) 清单：${escapeHtml(item.url)} ...</div>`;
+    foot.innerHTML = '';
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: 'FETCH_TEXT', url: item.url, referer: pageReferer });
+      if (!resp || !resp.ok) throw new Error((resp && resp.error) || '无法拉取 MPD 清单');
+      const parsed = MediaIntel.parseMpdManifest(resp.text, resp.finalUrl || item.url);
+      if (!parsed.ok) throw new Error('清单中未找到可解析的音视频轨');
+      const bestV = parsed.videoTracks[0] || null;
+      const bestA = parsed.audioTracks[0] || null;
+      const cmd =
+        bestV && bestA && bestV.url && bestA.url
+          ? MediaIntel.buildDashFfmpegCommand(bestV.url, bestA.url, getDisplayName(item), pageReferer)
+          : '';
+      body.innerHTML = `
+        <div class="meta-grid">
+          <div class="meta-cell"><div class="meta-cell-k">视频轨数量</div><div class="meta-cell-v">${parsed.videoTracks.length} 档${bestV && bestV.height ? ` (最高 ${bestV.width}×${bestV.height})` : ''}</div></div>
+          <div class="meta-cell"><div class="meta-cell-k">音频轨数量</div><div class="meta-cell-v">${parsed.audioTracks.length} 档</div></div>
+        </div>
+        ${cmd ? `<div class="url-box">${escapeHtml(cmd)}</div>` : `<div class="url-box">${escapeHtml(item.url)}</div>`}
+      `;
+      foot.innerHTML = `
+        <button id="dashCopyMpd" class="btn" type="button">复制 MPD 链接</button>
+        ${cmd ? '<button id="dashCopyFfmpeg2" class="btn btn-primary" type="button">复制 FFmpeg 合并命令</button>' : ''}
+        <button id="dashRecFallback" class="btn btn-stream" type="button">百宝箱音画内录</button>
+      `;
+      $('dashCopyMpd').addEventListener('click', () => copyText(item.url, '已复制 MPD 链接'));
+      if (cmd) $('dashCopyFfmpeg2').addEventListener('click', () => copyText(cmd, '已复制 FFmpeg 合并命令'));
+      $('dashRecFallback').addEventListener('click', () => {
+        closeM3u8Modal();
+        openAudioRecorderToolbox();
+      });
+    } catch (err) {
+      body.innerHTML = `
+        <div class="setting-name" style="color:var(--accent-red);">MPD 解析失败：${escapeHtml(err.message)}</div>
+        <div class="url-box">${escapeHtml(item.url)}</div>
+      `;
+      foot.innerHTML = `
+        <button id="dashCopyErr" class="btn" type="button">复制 MPD 链接</button>
+        <button id="dashRecErr" class="btn btn-stream" type="button">百宝箱音画内录</button>
+      `;
+      $('dashCopyErr').addEventListener('click', () => copyText(item.url, '已复制 MPD 链接'));
+      $('dashRecErr').addEventListener('click', () => {
+        closeM3u8Modal();
+        openAudioRecorderToolbox();
+      });
     }
   }
 
@@ -1580,11 +1954,34 @@
     }
   }
 
-  // Lightbox Modal
+  // Lightbox Modal (supports ←/→ navigation, Space play/pause, D download, Esc close)
+  function updateLightboxNavUi() {
+    const badge = $('lbIndexBadge');
+    const prevBtn = $('lbPrev');
+    const nextBtn = $('lbNext');
+    const total = currentRenderedItems.length;
+    const valid = currentLightboxIndex >= 0 && total > 1;
+    if (badge) {
+      badge.style.display = valid ? 'inline-flex' : 'none';
+      if (valid) badge.textContent = `${currentLightboxIndex + 1}/${total}`;
+    }
+    if (prevBtn) prevBtn.style.display = valid ? 'inline-flex' : 'none';
+    if (nextBtn) nextBtn.style.display = valid ? 'inline-flex' : 'none';
+  }
+
+  function stepLightbox(delta) {
+    if (!lightboxModal.classList.contains('open') || !currentRenderedItems.length) return;
+    const total = currentRenderedItems.length;
+    const nextIdx = ((currentLightboxIndex < 0 ? 0 : currentLightboxIndex) + delta + total) % total;
+    openLightbox(currentRenderedItems[nextIdx]);
+  }
+
   function openLightbox(item) {
     stopAllHoverVideoPreview();
     lightboxRequestSeq += 1;
     const reqSeq = lightboxRequestSeq;
+    currentLightboxIndex = currentRenderedItems.findIndex((x) => x && x.key === item.key);
+    updateLightboxNavUi();
     const name = getDisplayName(item);
     $('lbTitle').textContent = name;
     const stage = $('lbStage');
@@ -1604,6 +2001,11 @@
       video.playsInline = true;
       if (item.poster) video.poster = item.poster;
       stage.appendChild(video);
+    } else if (item.category === 'audio' && !item.url.startsWith('blob:')) {
+      const audio = document.createElement('audio');
+      audio.src = item.url;
+      audio.controls = true;
+      stage.appendChild(audio);
     } else if (item.category === 'image' && (item.previewDataUrl || canRenderPreviewImg(item))) {
       const img = document.createElement('img');
       img.src = item.previewDataUrl || item.url;
@@ -1633,7 +2035,22 @@
       )
       .join('');
 
-    $('lbUrlBox').textContent = item.url;
+    $('lbUrlBox').textContent = item.originalUrl || item.url;
+    if (Array.isArray(item.variants) && item.variants.length > 1) {
+      const vBar = document.createElement('div');
+      vBar.className = 'variant-chips-bar';
+      item.variants.forEach((v, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `mini-chip ${idx === 0 ? 'on' : ''}`;
+        const dims = v.width && v.height ? `${v.width}×${v.height}` : formatBytes(v.size) || `#${idx + 1}`;
+        b.textContent = `${v.format || 'IMG'} · ${dims}`;
+        b.title = v.url;
+        b.addEventListener('click', () => downloadItemOriginal(v, 1, { useExactUrl: true }));
+        vBar.appendChild(b);
+      });
+      $('lbMetaGrid').appendChild(vBar);
+    }
 
     const foot = $('lbFooter');
     foot.innerHTML = '';
@@ -1647,9 +2064,10 @@
       foot.appendChild(b);
     };
 
-    addBtn('复制链接', '', () => copyText(item.url, '已复制资源链接'));
+    addBtn('网页定位', '', () => locateItemInPage(item));
+    addBtn('复制链接', '', () => copyText(item.originalUrl || item.url, '已复制资源链接'));
     if (item.url.startsWith('http')) {
-      addBtn('新标签打开', '', () => chrome.tabs.create({ url: item.url }));
+      addBtn('新标签打开', '', () => chrome.tabs.create({ url: item.originalUrl || item.url }));
     }
     if (item.category === 'image') {
       addBtn('转 PNG', '', () => downloadItemConverted(item, 'png'));
@@ -1660,6 +2078,11 @@
       addBtn('解析合并下载', 'btn-stream', () => {
         closeLightbox();
         openM3u8Modal(item);
+      });
+    } else if (isDashMpdItem(item) || dashPairByVideoKey.has(item.key)) {
+      addBtn('DASH 音画合并', 'btn-stream', () => {
+        closeLightbox();
+        openDashMergeModal(item);
       });
     } else if (relatedForBlob && relatedForBlob.kind === 'm3u8') {
       addBtn('合并下载 (关联 M3U8)', 'btn-stream', () => {
@@ -1677,7 +2100,7 @@
       });
       addBtn('尝试提取原件', '', () => downloadItemOriginal(item));
     } else {
-      addBtn('下载原件', 'btn-primary', () => downloadItemOriginal(item));
+      addBtn(item.originalUrl ? '下载高清原图' : '下载原件', 'btn-primary', () => downloadItemOriginal(item));
     }
 
     lightboxModal.classList.add('open');
@@ -1685,6 +2108,7 @@
 
   function closeLightbox() {
     lightboxRequestSeq += 1;
+    currentLightboxIndex = -1;
     const stage = $('lbStage');
     if (AssetPreviewer && typeof AssetPreviewer.destroyAssetPreview === 'function') {
       AssetPreviewer.destroyAssetPreview(stage);
@@ -2082,7 +2506,41 @@
     $('optHoverDownload').checked = Boolean(settings.showHoverDownload);
     const optHoverAuto = $('optHoverAutoplayVideo');
     if (optHoverAuto) optHoverAuto.checked = settings.hoverAutoplayVideo !== false;
+    const optDedupe = $('optDedupeSimilarImages');
+    if (optDedupe) optDedupe.checked = settings.dedupeSimilarImages !== false;
+    const optSpaClear = $('optAutoClearOnSpaRoute');
+    if (optSpaClear) optSpaClear.checked = Boolean(settings.autoClearOnSpaRoute);
     $('optTinyThreshold').value = String(settings.tinyThreshold || 64);
+
+    const hoverDisListEl = $('hoverDisabledList');
+    if (hoverDisListEl) {
+      const blockedHosts = Object.keys(settings.hoverDisabledHosts || {}).filter((h) => settings.hoverDisabledHosts[h]);
+      if (!blockedHosts.length) {
+        hoverDisListEl.innerHTML = '<div class="setting-hint">暂无单独屏蔽的网站（在网页悬停条点击 ⊘ 即可按站点屏蔽）。</div>';
+      } else {
+        hoverDisListEl.innerHTML = blockedHosts
+          .map(
+            (host) => `
+            <div class="site-rule-item">
+              <span class="site-rule-host">${escapeHtml(host)} · 已屏蔽悬停下载</span>
+              <button class="text-action" data-unblock-hover-host="${escapeHtml(host)}" type="button">恢复</button>
+            </div>
+          `
+          )
+          .join('');
+        hoverDisListEl.querySelectorAll('[data-unblock-hover-host]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const h = btn.dataset.unblockHoverHost;
+            delete settings.hoverDisabledHosts[h];
+            settings = await saveSettings(settings);
+            syncHoverDownloadUi();
+            renderSettingsView();
+            await chrome.runtime.sendMessage({ type: 'SETTINGS_UPDATED' });
+            showToast(`已恢复 ${h} 的悬停快捷下载条`);
+          });
+        });
+      }
+    }
 
     const listEl = $('siteRulesList');
     const entries = Object.entries(settings.siteRules || {});
@@ -2759,8 +3217,10 @@
 
     if (resp && resp.ok && Array.isArray(resp.items)) {
       allItems = resp.items;
+      activeVideoSnapshot = resp.activeVideo || null;
     } else {
       allItems = [];
+      activeVideoSnapshot = null;
     }
     // Sync DNR Referer rules BEFORE mounting <img> / <video> so covers & autoplay never hit 403
     if (activeTab && activeTab.url && allItems.length > 0) {
@@ -3238,8 +3698,28 @@
       renderMedia();
     });
 
+    if (chipDedupe) {
+      chipDedupe.addEventListener('click', async () => {
+        const next = !(settings.dedupeSimilarImages !== false);
+        settings = await saveSettings({ ...settings, dedupeSimilarImages: next });
+        syncHoverDownloadUi();
+        renderMedia();
+        showToast(next ? '已开启同图去重并优先下高清原图' : '已关闭去重，展示全部抓取原始条目');
+      });
+    }
+
     if (chipHoverDownload) {
       chipHoverDownload.addEventListener('click', async () => {
+        const siteBlocked = Boolean(activeHost && settings.hoverDisabledHosts && settings.hoverDisabledHosts[activeHost]);
+        if (siteBlocked) {
+          const nextHosts = { ...(settings.hoverDisabledHosts || {}) };
+          delete nextHosts[activeHost];
+          settings = await saveSettings({ ...settings, showHoverDownload: true, hoverDisabledHosts: nextHosts });
+          syncHoverDownloadUi();
+          await chrome.runtime.sendMessage({ type: 'SETTINGS_UPDATED' });
+          showToast(`已恢复 ${activeHost} 的网页悬停快捷下载框`);
+          return;
+        }
         const next = !Boolean(settings && settings.showHoverDownload);
         settings = await saveSettings({ ...settings, showHoverDownload: next });
         syncHoverDownloadUi();
@@ -3274,7 +3754,7 @@
       const cardEl = e.target.closest('[data-key]');
       if (!actionEl || !cardEl) return;
       const key = cardEl.dataset.key;
-      const item = allItems.find((i) => i.key === key);
+      const item = currentRenderedItems.find((i) => i.key === key) || allItems.find((i) => i.key === key);
       if (!item) return;
 
       const action = actionEl.dataset.action;
@@ -3293,8 +3773,13 @@
         renderMedia();
       } else if (action === 'preview') {
         openLightbox(item);
+      } else if (action === 'locate') {
+        e.stopPropagation();
+        locateItemInPage(item);
       } else if (action === 'download') {
         downloadItemOriginal(item);
+      } else if (action === 'dash-merge') {
+        openDashMergeModal(item);
       } else if (action === 'blob-stream') {
         const related = resolveRelatedStreamForBlob(item, allItems);
         if (related && related.kind === 'm3u8') {
@@ -3305,13 +3790,21 @@
       } else if (action === 'to-png') {
         downloadItemConverted(item, 'png');
       } else if (action === 'm3u8') {
+        const modalHeadTitle = m3u8Modal.querySelector('.modal-title');
+        if (modalHeadTitle) modalHeadTitle.textContent = 'HLS 流媒体解析与合并下载';
         openM3u8Modal(item);
       } else if (action === 'copy') {
-        copyText(item.url, '已复制媒体链接');
+        copyText(item.originalUrl || item.url, '已复制媒体链接');
       }
     });
 
     // Batch actions
+    $('btnBatchZip').addEventListener('click', async () => {
+      const chosen = currentRenderedItems.filter((i) => selectedKeys.has(i.key));
+      if (!chosen.length) return;
+      await batchDownloadAsZip(chosen);
+    });
+
     $('btnBatchCancel').addEventListener('click', () => {
       selectedKeys.clear();
       renderMedia();
@@ -3513,15 +4006,65 @@
       });
     }
 
+    const optDedupe = $('optDedupeSimilarImages');
+    if (optDedupe) {
+      optDedupe.addEventListener('change', async (e) => {
+        const next = e.target.checked;
+        settings = await saveSettings({ ...settings, dedupeSimilarImages: next });
+        syncHoverDownloadUi();
+        renderMedia();
+        showToast(next ? '已开启同图去重并自动升级高清原图' : '已关闭同图去重');
+      });
+    }
+
+    const optSpaClear = $('optAutoClearOnSpaRoute');
+    if (optSpaClear) {
+      optSpaClear.addEventListener('change', async (e) => {
+        const next = e.target.checked;
+        settings = await saveSettings({ ...settings, autoClearOnSpaRoute: next });
+        showToast(next ? '已开启单页切换作品自动清空旧列表' : '已关闭单页切换自动清空');
+      });
+    }
+
     $('optTinyThreshold').addEventListener('change', async (e) => {
       settings = await saveSettings({ ...settings, tinyThreshold: Number(e.target.value) || 64 });
       renderMedia();
     });
 
-    // Modal closers
+    // Modal closers & Lightbox keyboard navigation (←/→/Space/D/Esc)
     $('lbClose').addEventListener('click', closeLightbox);
+    $('lbPrev').addEventListener('click', () => stepLightbox(-1));
+    $('lbNext').addEventListener('click', () => stepLightbox(1));
     lightboxModal.addEventListener('click', (e) => {
       if (e.target === lightboxModal) closeLightbox();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!lightboxModal.classList.contains('open')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeLightbox();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      } else if (e.key === ' ' || e.code === 'Space') {
+        const mediaEl = $('lbStage') && $('lbStage').querySelector('video, audio');
+        if (mediaEl) {
+          e.preventDefault();
+          if (mediaEl.paused) mediaEl.play().catch(() => {});
+          else mediaEl.pause();
+        }
+      } else if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const curItem = currentRenderedItems[currentLightboxIndex];
+        if (curItem) {
+          e.preventDefault();
+          downloadItemOriginal(curItem);
+        }
+      }
     });
 
     $('m3u8Close').addEventListener('click', closeM3u8Modal);
@@ -3552,6 +4095,7 @@
         const optHoverAuto = $('optHoverAutoplayVideo');
         if (optHoverAuto) optHoverAuto.checked = settings.hoverAutoplayVideo !== false;
         if (settings.hoverAutoplayVideo === false) stopAllHoverVideoPreview();
+        if (currentTab === 'settings') renderSettingsView();
       });
     }
 

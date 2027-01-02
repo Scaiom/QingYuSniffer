@@ -71,6 +71,7 @@
           const size = Number(obj.size || 0);
           if (
             mime.startsWith('video/') ||
+            mime.startsWith('audio/') ||
             mime.startsWith('image/') ||
             mime.includes('mpegurl') ||
             mime.includes('dash+xml') ||
@@ -127,10 +128,11 @@
     const lowerMime = (mime || '').toLowerCase();
     if (
       lowerMime.startsWith('video/') ||
+      lowerMime.startsWith('audio/') ||
       lowerMime.startsWith('image/') ||
       lowerMime.includes('mpegurl') ||
       lowerMime.includes('dash+xml') ||
-      /\.(m3u8|mpd|flv|f4v|mp4|webm|mov|mkv|avif|heic|heif|jxl|webp|awebp)(\?|$)/i.test(lower)
+      /\.(m3u8|mpd|flv|f4v|mp4|webm|mov|mkv|mp3|m4a|flac|wav|aac|opus|avif|heic|heif|jxl|webp|awebp)(\?|$)/i.test(lower)
     ) {
       reportedUrls.add(url);
       postToIsolated('HOOK_MEDIA', {
@@ -201,6 +203,39 @@
       return origSend.apply(this, arguments);
     };
   }
+
+  // Lightweight SPA route observer (pushState / replaceState / popstate)
+  let lastSpaRouteSig = `${location.pathname}${location.search}`;
+  function notifySpaRouteIfChanged() {
+    try {
+      const nextSig = `${location.pathname}${location.search}`;
+      if (nextSig !== lastSpaRouteSig) {
+        lastSpaRouteSig = nextSig;
+        postToIsolated('SPA_ROUTE_CHANGED', { url: location.href });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  if (typeof history !== 'undefined' && history) {
+    if (typeof history.pushState === 'function') {
+      const origPushState = history.pushState;
+      history.pushState = function () {
+        const ret = origPushState.apply(this, arguments);
+        notifySpaRouteIfChanged();
+        return ret;
+      };
+    }
+    if (typeof history.replaceState === 'function') {
+      const origReplaceState = history.replaceState;
+      history.replaceState = function () {
+        const ret = origReplaceState.apply(this, arguments);
+        notifySpaRouteIfChanged();
+        return ret;
+      };
+    }
+  }
+  window.addEventListener('popstate', notifySpaRouteIfChanged, true);
 
   // -------------------- 2. Main World Unlocker Defenses --------------------
 
