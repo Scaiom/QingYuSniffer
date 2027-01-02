@@ -9,7 +9,8 @@ importScripts(
   '../shared/download_path.js',
   '../shared/audio_protocol.js',
   '../shared/url_cleaner.js',
-  '../shared/ua_presets.js'
+  '../shared/ua_presets.js',
+  '../shared/media_intel.js'
 );
 
 const {
@@ -71,6 +72,8 @@ const tabLoadPromises = new Map();
 const tabSegmentCount = new Map();
 /** @type {Map<number, string>} */
 const tabLastOriginPath = new Map();
+/** @type {Map<number, object>} Active playing <video> snapshot reported by content script */
+const tabActiveVideoMap = new Map();
 /** @type {Map<number, ReturnType<typeof setTimeout>>} */
 const persistTimers = new Map();
 /** @type {Map<number, ReturnType<typeof setTimeout>>} */
@@ -187,20 +190,22 @@ function scheduleBroadcast(tabId) {
 
 function getTabStats(tabId) {
   const map = tabMediaMap.get(tabId);
-  if (!map) return { total: 0, videos: 0, images: 0, streams: 0, asset3d: 0, exotic: 0 };
+  if (!map) return { total: 0, videos: 0, audios: 0, images: 0, streams: 0, asset3d: 0, exotic: 0 };
   let videos = 0;
+  let audios = 0;
   let images = 0;
   let streams = 0;
   let asset3d = 0;
   let exotic = 0;
   for (const item of map.values()) {
     if (item.category === 'video') videos++;
+    else if (item.category === 'audio') audios++;
     else if (item.category === 'stream') streams++;
     else if (item.category === 'asset3d') asset3d++;
     else images++;
     if (item.exotic) exotic++;
   }
-  return { total: map.size, videos, images, streams, asset3d, exotic };
+  return { total: map.size, videos, audios, images, streams, asset3d, exotic };
 }
 
 async function updateBadgeForTab(tabId, stats) {
@@ -369,6 +374,7 @@ function clearTabMedia(tabId) {
   tabLoadPromises.delete(tabId);
   tabMediaMap.set(tabId, new Map());
   tabSegmentCount.set(tabId, 0);
+  tabActiveVideoMap.delete(tabId);
   if (chrome.storage && chrome.storage.session) {
     chrome.storage.session.remove(SESSION_PREFIX + tabId).catch(() => {});
   }
@@ -513,6 +519,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   tabMediaMap.delete(tabId);
   tabSegmentCount.delete(tabId);
   tabLastOriginPath.delete(tabId);
+  tabActiveVideoMap.delete(tabId);
   if (chrome.storage && chrome.storage.session) {
     chrome.storage.session.remove(SESSION_PREFIX + tabId).catch(() => {});
   }
@@ -762,8 +769,10 @@ chrome.commands.onCommand.addListener(async (command) => {
 const PREVIEW_REFERER_RULE_MIN = 90000;
 const PREVIEW_REFERER_RULE_MAX = 90999;
 const MAX_PREVIEW_REFERER_RULES = 50;
+const PREVIEW_REFERER_IDLE_TTL_MS = 15 * 60 * 1000;
 let activePreviewRefererRuleIds = [];
 let lastPreviewRulesSignature = '';
+let previewRefererIdleTimer = null;
 
 const TEMP_REFERER_RULE_MIN = 91000;
 const TEMP_REFERER_RULE_MAX = 98999;
@@ -1067,6 +1076,16 @@ async function syncPreviewRefererRules(tabUrl, mediaUrls) {
     });
     activePreviewRefererRuleIds = nextIds;
     lastPreviewRulesSignature = signature;
+    if (previewRefererIdleTimer) clearTimeout(previewRefererIdleTimer);
+    if (nextIds.length > 0) {
+      previewRefererIdleTimer = setTimeout(() => {
+        previewRefererIdleTimer = null;
+        clearPreviewRefererRules().catch(() => {});
+      }, PREVIEW_REFERER_IDLE_TTL_MS);
+      if (previewRefererIdleTimer && typeof previewRefererIdleTimer.unref === 'function') {
+        previewRefererIdleTimer.unref();
+      }
+    }
     return { ok: true, count: nextIds.length };
   } catch (err) {
     return { ok: false, count: 0, error: (err && err.message) || '同步预览防盗链规则失败' };
@@ -1074,6 +1093,10 @@ async function syncPreviewRefererRules(tabUrl, mediaUrls) {
 }
 
 async function clearPreviewRefererRules() {
+  if (previewRefererIdleTimer) {
+    clearTimeout(previewRefererIdleTimer);
+    previewRefererIdleTimer = null;
+  }
   if (!chrome.declarativeNetRequest || typeof chrome.declarativeNetRequest.updateSessionRules !== 'function') {
     return;
   }
@@ -2731,13 +2754,76 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({
             ok: false,
             items: [],
-            stats: { total: 0, videos: 0, images: 0, streams: 0, asset3d: 0, exotic: 0 }
+            activeVideo: null,
+            stats: { total: 0, videos: 0, audios: 0, images: 0, streams: 0, asset3d: 0, exotic: 0 }
           });
           return;
         }
         const map = await ensureTabStoreLoaded(tabId);
         const items = Array.from(map.values()).sort((a, b) => (b.updatedAt || b.timestamp) - (a.updatedAt || a.timestamp));
-        sendResponse({ ok: true, items, stats: getTabStats(tabId) });
+        sendResponse({
+          ok: true,
+          items,
+          activeVideo: tabActiveVideoMap.get(tabId) || null,
+          stats: getTabStats(tabId)
+        });
+        return;
+      }
+
+      case 'REPORT_ACTIVE_VIDEO': {
+        const tabId = sender && sender.tab ? sender.tab.id : null;
+        if (tabId == null) {
+          sendResponse({ ok: false });
+          return;
+        }
+        if (msg.snapshot && typeof msg.snapshot === 'object') {
+          tabActiveVideoMap.set(tabId, {
+            ...msg.snapshot,
+            updatedAt: Date.now()
+          });
+        } else {
+          tabActiveVideoMap.delete(tabId);
+        }
+        scheduleBroadcast(tabId);
+        sendResponse({ ok: true });
+        return;
+      }
+
+      case 'SPA_ROUTE_CHANGED': {
+        const tabId = sender && sender.tab ? sender.tab.id : null;
+        if (tabId == null) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const settings = await loadSettings();
+        if (settings && settings.autoClearOnSpaRoute) {
+          clearTabMedia(tabId);
+          sendResponse({ ok: true, cleared: true });
+        } else {
+          tabActiveVideoMap.delete(tabId);
+          sendResponse({ ok: true, cleared: false });
+        }
+        return;
+      }
+
+      case 'HIGHLIGHT_MEDIA_IN_PAGE': {
+        const tabId = msg.tabId;
+        if (tabId == null) {
+          sendResponse({ ok: false, error: '无效标签页' });
+          return;
+        }
+        try {
+          const resp = await chrome.tabs.sendMessage(tabId, {
+            type: 'HIGHLIGHT_MEDIA_ELEMENT',
+            url: msg.url || '',
+            poster: msg.poster || '',
+            category: msg.category || '',
+            isActiveVideo: Boolean(msg.isActiveVideo)
+          });
+          sendResponse(resp || { ok: false, error: '未在当前可见页面中找到对应元素' });
+        } catch (err) {
+          sendResponse({ ok: false, error: (err && err.message) || '页面未就绪，请刷新后重试' });
+        }
         return;
       }
 
@@ -2856,7 +2942,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const cur = await loadSettings();
           const nextEnabled =
             typeof msg.enabled === 'boolean' ? msg.enabled : !Boolean(cur.showHoverDownload);
-          const updated = await saveSettings({ ...cur, showHoverDownload: nextEnabled });
+          const nextDisabledHosts = { ...(cur.hoverDisabledHosts || {}) };
+          if (nextEnabled && msg.clearHost) {
+            delete nextDisabledHosts[getHostname(msg.clearHost)];
+          }
+          const updated = await saveSettings({
+            ...cur,
+            showHoverDownload: nextEnabled,
+            hoverDisabledHosts: nextDisabledHosts
+          });
           const tabs = await chrome.tabs.query({});
           for (const t of tabs) {
             if (!t.id || !t.url || t.url.startsWith('chrome://') || t.url.startsWith('edge://')) continue;
@@ -2870,6 +2964,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, showHoverDownload: updated.showHoverDownload, settings: updated });
         } catch (err) {
           sendResponse({ ok: false, error: (err && err.message) || '切换悬停下载开关失败' });
+        }
+        return;
+      }
+
+      case 'SET_HOVER_HOST_DISABLED': {
+        try {
+          const host = getHostname(msg.host || (sender && sender.tab && sender.tab.url) || '');
+          if (!host) {
+            sendResponse({ ok: false, error: '无效站点域名' });
+            return;
+          }
+          const cur = await loadSettings();
+          const nextHosts = { ...(cur.hoverDisabledHosts || {}) };
+          if (msg.disabled) nextHosts[host] = true;
+          else delete nextHosts[host];
+          const updated = await saveSettings({ ...cur, hoverDisabledHosts: nextHosts });
+          const tabs = await chrome.tabs.query({});
+          for (const t of tabs) {
+            if (!t.id || !t.url || t.url.startsWith('chrome://') || t.url.startsWith('edge://')) continue;
+            const rule = resolveEffectiveUnlockRule(updated, t.url);
+            chrome.tabs.sendMessage(t.id, {
+              type: 'APPLY_UNLOCK_RULE',
+              rule,
+              settings: updated
+            }).catch(() => {});
+          }
+          sendResponse({ ok: true, host, disabled: Boolean(msg.disabled), settings: updated });
+        } catch (err) {
+          sendResponse({ ok: false, error: (err && err.message) || '更新站点悬停屏蔽失败' });
         }
         return;
       }

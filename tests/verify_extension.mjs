@@ -9,11 +9,11 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
-console.log('=== 1. Validating manifest.json (v1.2.x) & referenced files ===');
+console.log('=== 1. Validating manifest.json (v1.2.x / v1.3.x) & referenced files ===');
 const manifestPath = path.join(rootDir, 'manifest.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 assert.equal(manifest.manifest_version, 3, 'manifest_version must be 3');
-assert.match(manifest.version, /^1\.2\.\d+$/, 'manifest version must be 1.2.x');
+assert.match(manifest.version, /^1\.(2|3)\.\d+$/, 'manifest version must be 1.2.x or 1.3.x');
 
 const requiredPermissions = [
   'storage',
@@ -74,7 +74,9 @@ const filesToCheck = [
   'src/ui/asset_previewer.js',
   'src/shared/download_path.js',
   'src/shared/audio_protocol.js',
-  'src/shared/ua_presets.js'
+  'src/shared/ua_presets.js',
+  'src/shared/media_intel.js',
+  'src/shared/zip_builder.js'
 ];
 
 for (const rel of filesToCheck) {
@@ -91,6 +93,8 @@ const jsFiles = [
   'src/shared/audio_protocol.js',
   'src/shared/url_cleaner.js',
   'src/shared/ua_presets.js',
+  'src/shared/media_intel.js',
+  'src/shared/zip_builder.js',
   'src/background/service_worker.js',
   'src/offscreen/audio_recorder.js',
   'src/content/ua_spoof_main.js',
@@ -293,7 +297,8 @@ const specialistSuites = [
   'tests/test_audio_protocol.mjs',
   'tests/test_link_ua.mjs',
   'tests/test_v123_regressions.mjs',
-  'tests/test_hover_placement.mjs'
+  'tests/test_hover_placement.mjs',
+  'tests/test_v130_features.mjs'
 ];
 for (const suite of specialistSuites) {
   const fullSuite = path.join(rootDir, suite);

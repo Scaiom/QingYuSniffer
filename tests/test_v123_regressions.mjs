@@ -1206,6 +1206,11 @@ console.log('\n=== 9. Testing v1.2.10 preview DNR rules, hover autoplay & Blob h
     assert.equal(refHdr && refHdr.value, 'https://www.douyin.com/');
     assert.equal(orgHdr && orgHdr.operation, 'remove');
   }
+  const clearPreviewRes = await new Promise((resolve) => {
+    messageListener({ type: 'CLEAR_PREVIEW_REFERER_RULES' }, uiSender, resolve);
+  });
+  assert.equal(clearPreviewRes.ok, true);
+  assert.equal(dnrRules.size, 0, 'CLEAR_PREVIEW_REFERER_RULES must remove all preview DNR rules');
 
   // 9c. RESOLVE_HOVER_VIDEO_DOWNLOAD matches best captured MP4 for hovered blob: <video> in same tab
   vm.runInContext(`

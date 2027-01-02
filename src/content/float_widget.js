@@ -713,7 +713,7 @@
   if (window.__LUMINA_WIDGET_INSTALLED__) return;
   window.__LUMINA_WIDGET_INSTALLED__ = true;
 
-  const { loadSettings, resolveEffectiveUnlockRule, STORAGE_KEY } = globalThis.LuminaStorage;
+  const { loadSettings, resolveEffectiveUnlockRule, STORAGE_KEY, getHostname } = globalThis.LuminaStorage;
   const { detectMedia, deriveFilename, pickBestFromSrcset } = globalThis.LuminaFormats;
 
   const HOVER_SHOW_DELAY_MS = 120;
@@ -764,6 +764,17 @@
     }, 2200);
   }
 
+  function isHoverDisabledForCurrentHost(s) {
+    const cfg = s || settings;
+    if (!cfg || !cfg.hoverDisabledHosts) return false;
+    const host = getHostname(location.href);
+    return Boolean(host && cfg.hoverDisabledHosts[host]);
+  }
+
+  function isHoverEnabledHere() {
+    return Boolean(settings && settings.showHoverDownload) && !hoverMutedForPage && !isHoverDisabledForCurrentHost(settings);
+  }
+
   function renderCapsuleState() {
     if (!capsuleEl) return;
     if (!settings || !settings.showFloatCapsule || hiddenManually) {
@@ -796,9 +807,12 @@
       : '点击一键解锁当前网页右键/框选/复制';
 
     if (hoverToggleBtnEl) {
-      const hoverOn = Boolean(settings && settings.showHoverDownload) && !hoverMutedForPage;
+      const siteBlocked = isHoverDisabledForCurrentHost(settings);
+      const hoverOn = isHoverEnabledHere();
       hoverToggleBtnEl.classList.toggle('active-blue', hoverOn);
-      hoverToggleBtnEl.title = hoverOn
+      hoverToggleBtnEl.title = siteBlocked
+        ? '本网站已屏蔽悬停下载条（点击恢复开启）'
+        : hoverOn
         ? '图片/视频悬停快捷下载条：已开启（点击关闭）'
         : '图片/视频悬停快捷下载条：已关闭（点击开启）';
     }
@@ -830,6 +844,42 @@
         title: document.title || ''
       }
     };
+  }
+
+  async function copyImageUrlToClipboard(url) {
+    try {
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard || !navigator.clipboard.write) {
+        throw new Error('当前浏览器环境不支持直接复制图片');
+      }
+      showToast('正在复制图片到剪贴板...');
+      const resp = await chrome.runtime.sendMessage({
+        type: 'FETCH_AS_DATA_URL',
+        url,
+        referer: location.href
+      });
+      if (!resp || !resp.ok || !resp.dataUrl) {
+        throw new Error((resp && resp.error) || '拉取图片失败');
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error('图片解码失败，请直接下载原件'));
+        img.src = resp.dataUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width || 1;
+      canvas.height = img.naturalHeight || img.height || 1;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const pngBlob = await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('生成 PNG 失败'))), 'image/png');
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      showToast('已复制图片到剪贴板（可直接 Ctrl+V 粘贴）');
+    } catch (err) {
+      showToast(`复制失败: ${(err && err.message) || '请直接下载'}`);
+    }
   }
 
   async function convertImageUrlToPngAndDownload(url, info, mediaEl) {
@@ -1167,8 +1217,10 @@
 
     const isVideo = el.tagName === 'VIDEO' || activeHoverKind === 'video';
     const pngBtn = hoverBarEl.querySelector('.dl-png');
+    const copyImgBtn = hoverBarEl.querySelector('.dl-copy-img');
     const origBtn = hoverBarEl.querySelector('.dl-orig');
     if (pngBtn) pngBtn.style.display = isVideo ? 'none' : 'inline-block';
+    if (copyImgBtn) copyImgBtn.style.display = isVideo ? 'none' : 'inline-block';
     if (origBtn) {
       origBtn.textContent = isVideo ? '下载视频' : '下载';
     }
@@ -1473,9 +1525,11 @@
     hoverBarEl.className = 'hover-bar';
     hoverBarEl.innerHTML = `
       <button class="hover-btn primary dl-orig" type="button">下载</button>
+      <button class="hover-btn dl-copy-img" type="button" title="直接复制图片到系统剪贴板（免保存）">复制</button>
       <button class="hover-btn dl-png" type="button">转PNG</button>
       <button class="hover-btn subtle dl-move" type="button" title="切换外侧/角落位置，避免挡住内容">⇄</button>
-      <button class="hover-btn subtle dl-hide" type="button" title="本次浏览隐藏本页悬停下载条">✕</button>
+      <button class="hover-btn subtle dl-mute-site" type="button" title="在本网站永久关闭悬停下载条">⊘</button>
+      <button class="hover-btn subtle dl-hide" type="button" title="仅本次浏览隐藏本页悬停下载条">✕</button>
     `;
 
     toastEl = document.createElement('div');
@@ -1582,19 +1636,27 @@
     if (hoverToggleBtnEl) {
       hoverToggleBtnEl.addEventListener('click', async () => {
         if (suppressNextClick) return;
-        const curOn = Boolean(settings && settings.showHoverDownload) && !hoverMutedForPage;
-        const nextOn = !curOn;
+        const siteBlocked = isHoverDisabledForCurrentHost(settings);
+        const curOn = isHoverEnabledHere();
+        const nextOn = siteBlocked ? true : !curOn;
         try {
           const resp = await chrome.runtime.sendMessage({
             type: 'TOGGLE_HOVER_DOWNLOAD',
-            enabled: nextOn
+            enabled: nextOn,
+            clearHost: siteBlocked ? location.href : ''
           });
           if (resp && resp.ok && resp.settings) {
             settings = resp.settings;
             hoverMutedForPage = false;
-            if (!settings.showHoverDownload) hideHoverBarNow();
+            if (!isHoverEnabledHere()) hideHoverBarNow();
             renderCapsuleState();
-            showToast(settings.showHoverDownload ? '已开启图片/视频悬停快捷下载条' : '已关闭悬停快捷下载条');
+            showToast(
+              siteBlocked
+                ? '已恢复本网站的图片/视频悬停快捷下载条'
+                : settings.showHoverDownload
+                ? '已开启图片/视频悬停快捷下载条'
+                : '已关闭悬停快捷下载条'
+            );
           }
         } catch {
           // Ignore
@@ -1653,6 +1715,11 @@
         downloadDirect(activeHoverUrl, activeHoverInfo, activeHoverTarget, activeHoverIsBlob);
       }
     });
+    hoverBarEl.querySelector('.dl-copy-img').addEventListener('click', () => {
+      if (activeHoverUrl && !activeHoverIsBlob) {
+        copyImageUrlToClipboard(activeHoverUrl);
+      }
+    });
     hoverBarEl.querySelector('.dl-png').addEventListener('click', () => {
       if (activeHoverUrl && !activeHoverIsBlob) {
         convertImageUrlToPngAndDownload(activeHoverUrl, activeHoverInfo, activeHoverTarget);
@@ -1660,6 +1727,24 @@
     });
     hoverBarEl.querySelector('.dl-move').addEventListener('click', () => {
       if (activeHoverTarget) positionHoverBar(activeHoverTarget, currentSlotIndex + 1);
+    });
+    hoverBarEl.querySelector('.dl-mute-site').addEventListener('click', async () => {
+      hideHoverBarNow();
+      try {
+        const resp = await chrome.runtime.sendMessage({
+          type: 'SET_HOVER_HOST_DISABLED',
+          host: location.href,
+          disabled: true
+        });
+        if (resp && resp.ok && resp.settings) {
+          settings = resp.settings;
+          renderCapsuleState();
+          showToast(`已记住在本站 (${getHostname(location.href)}) 禁用悬停条，点击悬浮球或侧栏可恢复`);
+        }
+      } catch {
+        hoverMutedForPage = true;
+        renderCapsuleState();
+      }
     });
     hoverBarEl.querySelector('.dl-hide').addEventListener('click', () => {
       hoverMutedForPage = true;
@@ -1868,7 +1953,7 @@
   }
 
   function considerHoverAtPointer(clientX, clientY, eventTarget) {
-    if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
+    if (!isHoverEnabledHere()) return;
     if (eventTarget === hostEl) return;
 
     // Keep bar alive while pointer is over the hover bar itself or its transparent bridge
@@ -1927,7 +2012,7 @@
     clearTimeout(showHoverTimer);
     showHoverTimer = setTimeout(() => {
       showHoverTimer = null;
-      if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
+      if (!isHoverEnabledHere()) return;
       if (!media.isConnected) return;
       const liveRect = media.getBoundingClientRect();
       if (!isHoverEligibleRect(liveRect)) return;
@@ -1985,7 +2070,7 @@
     document.addEventListener(
       'mouseover',
       (e) => {
-        if (!settings || !settings.showHoverDownload || hoverMutedForPage) return;
+        if (!isHoverEnabledHere()) return;
         if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
           lastPointer = { x: e.clientX, y: e.clientY };
           lastPointerScanTs = Date.now();
@@ -2039,7 +2124,7 @@
     if (!nextSettings) return;
     const prevHoverOn = Boolean(settings && settings.showHoverDownload);
     settings = nextSettings;
-    if (!settings.showHoverDownload) {
+    if (!isHoverEnabledHere()) {
       hideHoverBarNow();
     } else if (!prevHoverOn && settings.showHoverDownload) {
       // Re-enabling the switch clears per-page temporary dismissal immediately

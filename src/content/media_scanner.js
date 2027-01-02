@@ -259,6 +259,30 @@
     }
   }
 
+  function scanAudioElement(audio) {
+    const urls = new Set();
+    if (audio.currentSrc) urls.add(toAbsUrl(audio.currentSrc));
+    if (audio.src) urls.add(toAbsUrl(audio.src));
+    const sources = audio.querySelectorAll('source');
+    for (const s of sources) {
+      const u = toAbsUrl(s.src || s.getAttribute('src') || s.getAttribute('data-src'));
+      if (u) urls.add(u);
+    }
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration) : 0;
+    for (const url of urls) {
+      if (!url) continue;
+      const det = detectMedia({ url, domHint: 'audio' });
+      if (!det) continue;
+      queueItem({
+        url,
+        ...det,
+        duration,
+        alt: (audio.title || audio.getAttribute('aria-label') || '').trim().slice(0, 80),
+        source: 'dom'
+      });
+    }
+  }
+
   function scanPictureElement(picture) {
     const sources = picture.querySelectorAll('source');
     for (const s of sources) {
@@ -482,6 +506,7 @@
     if (tag === 'IMG') scanImageElement(el);
     else if (tag === 'PICTURE') scanPictureElement(el);
     else if (tag === 'VIDEO') scanVideoElement(el);
+    else if (tag === 'AUDIO') scanAudioElement(el);
     else if (tag === 'SVG' || tag === 'svg') scanInlineSvg(el);
     else if (tag === 'CANVAS') scanCanvasElement(el, force);
 
@@ -515,6 +540,9 @@
 
     const videos = rootNode.querySelectorAll('video');
     for (const v of videos) scanVideoElement(v);
+
+    const audios = rootNode.querySelectorAll('audio');
+    for (const a of audios) scanAudioElement(a);
 
     const svgs = rootNode.querySelectorAll('svg');
     for (const svg of svgs) scanInlineSvg(svg);
@@ -560,9 +588,11 @@
       const tag = el.tagName;
       if (tag === 'IMG') scanImageElement(el);
       else if (tag === 'VIDEO') scanVideoElement(el);
+      else if (tag === 'AUDIO') scanAudioElement(el);
       else if (tag === 'PICTURE') scanPictureElement(el);
       else if (tag === 'SOURCE' && el.parentElement) {
         if (el.parentElement.tagName === 'VIDEO') scanVideoElement(el.parentElement);
+        else if (el.parentElement.tagName === 'AUDIO') scanAudioElement(el.parentElement);
         else if (el.parentElement.tagName === 'PICTURE') scanPictureElement(el.parentElement);
       } else if (isCandidateCssElement(el)) {
         enqueueCssScan(el, true);
@@ -580,11 +610,145 @@
     mutationTimer = setTimeout(flushIncrementalMutations, 450);
   }
 
-  // Receive runtime media from main_world_hook.js (Blob / MSE / Fetch / XHR)
+  // Active playing video tracker & webpage element highlighter (v1.3.0)
+  let lastActiveVideoSig = '';
+  let activeVideoReportTimer = null;
+
+  function findPrimaryActiveVideoEl() {
+    const videos = Array.from(document.querySelectorAll('video'));
+    if (!videos.length) return null;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    let bestEl = null;
+    let bestScore = -1;
+
+    for (const v of videos) {
+      if (!v || !v.isConnected) continue;
+      const r = v.getBoundingClientRect();
+      if (r.width < 60 || r.height < 60) continue;
+      const visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+      const visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+      const visArea = visW * visH;
+      if (visArea < 2400) continue;
+      const isPlaying = !v.paused && !v.ended && v.readyState >= 2;
+      const score = (isPlaying ? 1000000 : 0) + visArea + (v.currentTime > 0 ? 50000 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = v;
+      }
+    }
+    return bestEl;
+  }
+
+  function reportActiveVideoSnapshot(force = false) {
+    const v = findPrimaryActiveVideoEl();
+    if (!v) return;
+    const rect = v.getBoundingClientRect();
+    const currentSrc = toAbsUrl(v.currentSrc || v.src || '');
+    const poster = toAbsUrl(v.poster || v.getAttribute('poster') || '') || findNearbyVideoPoster(v, rect);
+    const width = v.videoWidth || Math.round(rect.width) || 0;
+    const height = v.videoHeight || Math.round(rect.height) || 0;
+    const duration = Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) : 0;
+    const isPlaying = Boolean(!v.paused && !v.ended && v.readyState >= 2);
+    const sig = `${currentSrc}|${poster}|${width}x${height}|${duration}|${isPlaying ? 1 : 0}`;
+    if (!force && sig === lastActiveVideoSig) return;
+    lastActiveVideoSig = sig;
+    try {
+      chrome.runtime.sendMessage({
+        type: 'REPORT_ACTIVE_VIDEO',
+        snapshot: { currentSrc, poster, width, height, duration, isPlaying }
+      }).catch(() => {});
+    } catch {
+      // Extension context may be invalidated
+    }
+  }
+
+  function scheduleActiveVideoReport(force = false) {
+    clearTimeout(activeVideoReportTimer);
+    activeVideoReportTimer = setTimeout(() => reportActiveVideoSnapshot(force), 160);
+  }
+
+  function flashHighlightElement(el) {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    } catch {}
+
+    const showRing = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) return;
+      const old = document.getElementById('__lumina_locate_ring__');
+      if (old) old.remove();
+      const ring = document.createElement('div');
+      ring.id = '__lumina_locate_ring__';
+      ring.style.cssText =
+        `position:fixed;left:${Math.max(2, rect.left - 3)}px;top:${Math.max(2, rect.top - 3)}px;` +
+        `width:${Math.min(window.innerWidth - 4, rect.width + 6)}px;height:${Math.min(window.innerHeight - 4, rect.height + 6)}px;` +
+        'border:3px solid #0a84ff;border-radius:10px;box-shadow:0 0 0 4px rgba(10,132,255,0.28),0 0 28px rgba(94,92,230,0.6);' +
+        'pointer-events:none;z-index:2147483647;transition:opacity 0.35s ease;';
+      const badge = document.createElement('div');
+      badge.textContent = '轻羽已定位';
+      badge.style.cssText =
+        'position:absolute;left:8px;top:8px;padding:3px 9px;border-radius:999px;background:linear-gradient(135deg,#0a84ff,#5e5ce6);' +
+        'color:#fff;font:600 11px/1.3 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.35);';
+      ring.appendChild(badge);
+      (document.body || document.documentElement).appendChild(ring);
+      setTimeout(() => {
+        ring.style.opacity = '0';
+        setTimeout(() => ring.remove(), 380);
+      }, 2100);
+    };
+    setTimeout(showRing, 180);
+    return true;
+  }
+
+  function highlightMediaInPage(msg) {
+    const targetUrl = String((msg && msg.url) || '').trim();
+    const targetPoster = String((msg && msg.poster) || '').trim();
+    const isActiveVideo = Boolean(msg && msg.isActiveVideo);
+
+    if (targetUrl) {
+      for (const img of document.querySelectorAll('img')) {
+        const candidates = [img.currentSrc, img.src, img.getAttribute('data-src'), img.getAttribute('data-original')]
+          .map((u) => toAbsUrl(u || ''));
+        if (candidates.includes(targetUrl)) {
+          return { ok: flashHighlightElement(img), matched: 'img' };
+        }
+      }
+      for (const v of document.querySelectorAll('video')) {
+        const vUrls = [toAbsUrl(v.currentSrc), toAbsUrl(v.src)];
+        for (const s of v.querySelectorAll('source')) vUrls.push(toAbsUrl(s.src || s.getAttribute('src') || ''));
+        if (vUrls.includes(targetUrl) || (targetPoster && toAbsUrl(v.poster) === targetPoster)) {
+          return { ok: flashHighlightElement(v), matched: 'video' };
+        }
+      }
+    }
+    if (isActiveVideo || (msg && msg.category === 'video')) {
+      const primary = findPrimaryActiveVideoEl();
+      if (primary) {
+        return { ok: flashHighlightElement(primary), matched: 'active-video' };
+      }
+    }
+    return { ok: false, error: '当前页面未找到可见对应元素（可能已翻页或为后台预加载流）' };
+  }
+
+  // Receive runtime media & SPA route events from main_world_hook.js
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const data = event.data;
     if (!data || data.channel !== CHANNEL || data.direction !== 'to-isolated') return;
+    if (data.kind === 'SPA_ROUTE_CHANGED') {
+      lastActiveVideoSig = '';
+      try {
+        chrome.runtime.sendMessage({ type: 'SPA_ROUTE_CHANGED', url: location.href }).then((res) => {
+          if (res && res.cleared) {
+            setTimeout(() => scanAll({ force: false }), 350);
+          }
+        }).catch(() => {});
+      } catch {}
+      scheduleActiveVideoReport(true);
+      return;
+    }
     if (data.kind === 'HOOK_MEDIA' && data.payload && data.payload.url) {
       const p = data.payload;
       const det = p.category
@@ -593,7 +757,7 @@
             url: p.url,
             mime: p.mime,
             size: p.size,
-            domHint: p.mime && p.mime.startsWith('video/') ? 'video' : ''
+            domHint: p.mime && p.mime.startsWith('video/') ? 'video' : p.mime && p.mime.startsWith('audio/') ? 'audio' : ''
           });
       if (!det) return;
       queueItem({
@@ -638,11 +802,16 @@
     if (!msg || !msg.type) return false;
     if (msg.type === 'TRIGGER_DOM_SCAN') {
       scanAll({ force: true });
+      reportActiveVideoSnapshot(true);
       sendResponse({ ok: true });
       return true;
     }
     if (msg.type === 'READ_BLOB_OR_VIRTUAL') {
       readBlobOrVirtual(msg.url).then(sendResponse);
+      return true;
+    }
+    if (msg.type === 'HIGHLIGHT_MEDIA_ELEMENT') {
+      sendResponse(highlightMediaInPage(msg));
       return true;
     }
     return false;
@@ -657,8 +826,35 @@
   // Initial scan + dynamic incremental observer
   function bootScanner() {
     scanAll({ force: false });
+    scheduleActiveVideoReport(true);
     // Second pass after lazy-loaded media settles (non-forced: skips already-scanned static nodes & canvases)
-    setTimeout(() => scanAll({ force: false }), 1600);
+    setTimeout(() => {
+      scanAll({ force: false });
+      reportActiveVideoSnapshot(false);
+    }, 1600);
+
+    // Track active playing video smoothly on play/loadedmetadata/scroll
+    document.addEventListener(
+      'play',
+      (e) => {
+        if (e.target && e.target.tagName === 'VIDEO') {
+          scanVideoElement(e.target);
+          scheduleActiveVideoReport(true);
+        }
+      },
+      true
+    );
+    document.addEventListener(
+      'loadedmetadata',
+      (e) => {
+        if (e.target && e.target.tagName === 'VIDEO') {
+          scanVideoElement(e.target);
+          scheduleActiveVideoReport(false);
+        }
+      },
+      true
+    );
+    window.addEventListener('scroll', () => scheduleActiveVideoReport(false), { passive: true });
 
     const observer = new MutationObserver((mutations) => {
       let queued = false;

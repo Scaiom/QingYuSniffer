@@ -24,6 +24,13 @@
 
   const STANDARD_VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv']);
 
+  const AUDIO_EXTS = new Set([
+    'mp3', 'm4a', 'aac', 'wav', 'flac', 'oga', 'opus', 'wma', 'weba',
+    'amr', 'aiff', 'aif', 'mid', 'midi', 'caf', 'alac', 'ape', 'mka'
+  ]);
+
+  const STANDARD_AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'wav', 'flac', 'opus', 'oga']);
+
   const STREAM_EXTS = new Set(['m3u8', 'm3u', 'mpd', 'f4m', 'ism', 'ismc']);
 
   const MODEL3D_EXTS = new Set(['glb', 'gltf', 'usdz', 'obj', 'fbx', 'stl', 'ply', 'splat']);
@@ -112,6 +119,26 @@
     'video/h264': { category: 'video', format: 'H264', ext: 'h264', exotic: true },
     'video/h265': { category: 'video', format: 'HEVC', ext: 'hevc', exotic: true },
     'video/hevc': { category: 'video', format: 'HEVC', ext: 'hevc', exotic: true },
+    // Audio - standard & lossless/modern
+    'audio/mpeg': { category: 'audio', format: 'MP3', ext: 'mp3', exotic: false },
+    'audio/mp3': { category: 'audio', format: 'MP3', ext: 'mp3', exotic: false },
+    'audio/mp4': { category: 'audio', format: 'M4A', ext: 'm4a', exotic: false },
+    'audio/x-m4a': { category: 'audio', format: 'M4A', ext: 'm4a', exotic: false },
+    'audio/aac': { category: 'audio', format: 'AAC', ext: 'aac', exotic: false },
+    'audio/aacp': { category: 'audio', format: 'AAC', ext: 'aac', exotic: false },
+    'audio/wav': { category: 'audio', format: 'WAV', ext: 'wav', exotic: false },
+    'audio/x-wav': { category: 'audio', format: 'WAV', ext: 'wav', exotic: false },
+    'audio/wave': { category: 'audio', format: 'WAV', ext: 'wav', exotic: false },
+    'audio/flac': { category: 'audio', format: 'FLAC', ext: 'flac', exotic: false },
+    'audio/x-flac': { category: 'audio', format: 'FLAC', ext: 'flac', exotic: false },
+    'audio/ogg': { category: 'audio', format: 'OGG', ext: 'ogg', exotic: false },
+    'audio/opus': { category: 'audio', format: 'OPUS', ext: 'opus', exotic: false },
+    'audio/webm': { category: 'audio', format: 'WEBA', ext: 'weba', exotic: false },
+    'audio/x-ms-wma': { category: 'audio', format: 'WMA', ext: 'wma', exotic: true },
+    'audio/aiff': { category: 'audio', format: 'AIFF', ext: 'aiff', exotic: true },
+    'audio/x-aiff': { category: 'audio', format: 'AIFF', ext: 'aiff', exotic: true },
+    'audio/amr': { category: 'audio', format: 'AMR', ext: 'amr', exotic: true },
+    'audio/midi': { category: 'audio', format: 'MIDI', ext: 'mid', exotic: true },
     // Streams
     'application/vnd.apple.mpegurl': { category: 'stream', format: 'M3U8', ext: 'm3u8', exotic: true },
     'application/x-mpegurl': { category: 'stream', format: 'M3U8', ext: 'm3u8', exotic: true },
@@ -248,6 +275,15 @@
         format: ext.toUpperCase(),
         ext: ext === 'fmp4' ? 'mp4' : ext,
         exotic: !STANDARD_VIDEO_EXTS.has(ext) || !!isCdnDisguised
+      };
+    }
+    if (AUDIO_EXTS.has(ext)) {
+      const normExt = ext === 'aif' ? 'aiff' : ext === 'midi' ? 'mid' : ext;
+      return {
+        category: 'audio',
+        format: ext.toUpperCase(),
+        ext: normExt,
+        exotic: !STANDARD_AUDIO_EXTS.has(ext) || !!isCdnDisguised
       };
     }
     if (IMAGE_EXTS.has(ext)) {
@@ -523,6 +559,9 @@
       if (domHint === 'video' || (mime && mime.startsWith('video/'))) {
         return { category: 'video', format: 'BLOB', ext: 'mp4', mime: mime || 'video/mp4', exotic: true, isBlob: true };
       }
+      if (domHint === 'audio' || (mime && mime.startsWith('audio/'))) {
+        return { category: 'audio', format: 'AUDIO', ext: 'mp3', mime: mime || 'audio/mpeg', exotic: true, isBlob: true };
+      }
       if (domHint === 'img' || (mime && mime.startsWith('image/'))) {
         return { category: 'image', format: 'BLOB', ext: 'png', mime: mime || 'image/png', exotic: true, isBlob: true };
       }
@@ -546,6 +585,10 @@
       if (dataMime.startsWith('video/')) {
         const sub = dataMime.slice(6).replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'mp4';
         return { category: 'video', format: sub.toUpperCase(), ext: 'mp4', mime: dataMime, exotic: true, isDataUrl: true };
+      }
+      if (dataMime.startsWith('audio/')) {
+        const sub = dataMime.slice(6).replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'mp3';
+        return { category: 'audio', format: sub.toUpperCase(), ext: 'mp3', mime: dataMime, exotic: true, isDataUrl: true };
       }
       if (dataMime.startsWith('model/')) {
         const sub = dataMime.slice(6).replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'glb';
@@ -601,6 +644,7 @@
       IGNORED_EXTS.has(stdExtHint.value) &&
       !mime.startsWith('image/') &&
       !mime.startsWith('video/') &&
+      !mime.startsWith('audio/') &&
       !mime.startsWith('model/') &&
       !MIME_TO_INFO[mime]
     ) {
@@ -641,6 +685,16 @@
         category: 'video',
         format: sub.toUpperCase().slice(0, 8),
         ext: sub.slice(0, 6) || 'mp4',
+        mime,
+        exotic: true
+      };
+    }
+    if (mime.startsWith('audio/')) {
+      const sub = mime.slice(6).replace(/^x-/, '').split('+')[0].replace(/[^a-z0-9]/gi, '') || 'mp3';
+      return {
+        category: 'audio',
+        format: sub.toUpperCase().slice(0, 8),
+        ext: sub.slice(0, 6) || 'mp3',
         mime,
         exotic: true
       };
@@ -728,6 +782,9 @@
     }
 
     // 7. DOM hint fallback (e.g. <img src="https://cdn.site/abc123"> with no extension)
+    if (domHint === 'audio') {
+      return { category: 'audio', format: 'AUDIO', ext: 'mp3', mime: mime || 'audio/mpeg', exotic: true, extensionless: true };
+    }
     if (domHint === 'video' || resourceType === 'media') {
       return { category: 'video', format: 'VIDEO', ext: 'mp4', mime: mime || 'video/mp4', exotic: true, extensionless: true };
     }
@@ -833,6 +890,7 @@
   const api = {
     IMAGE_EXTS,
     VIDEO_EXTS,
+    AUDIO_EXTS,
     STREAM_EXTS,
     MODEL3D_EXTS,
     ANIMATION_EXTS,

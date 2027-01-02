@@ -83,6 +83,7 @@
       <div class="segmented" role="tablist">
         <button class="seg-btn active" data-tab="all" type="button">全部 <span class="seg-count" id="cntAll">0</span></button>
         <button class="seg-btn" data-tab="video" type="button">视频 <span class="seg-count" id="cntVideo">0</span></button>
+        <button class="seg-btn" data-tab="audio" type="button">音频 <span class="seg-count" id="cntAudio">0</span></button>
         <button class="seg-btn" data-tab="image" type="button">图片 <span class="seg-count" id="cntImage">0</span></button>
         <button class="seg-btn" data-tab="exotic" type="button">特殊 <span class="seg-count" id="cntExotic">0</span></button>
         <button class="seg-btn" data-tab="devtools" type="button">百宝箱</button>
@@ -118,6 +119,7 @@
       <div class="toolbar-meta">
         <div class="mini-chips">
           <button id="chipHideTiny" class="mini-chip on" type="button">隐藏小图标</button>
+          <button id="chipDedupe" class="mini-chip on" type="button" title="自动合并同图多分辨率版本并优先提取高清原图">智能去重</button>
           <button id="chipHideSegments" class="mini-chip on" type="button">折叠零碎分片</button>
           <button id="chipOnlyAsset3d" class="mini-chip" type="button" title="快速筛选 3D 模型与前端动效（GLB/GLTF/Lottie/SVGA/PAG）">3D/动效</button>
           <button id="chipHoverDownload" class="mini-chip on" type="button" title="一键开关网页图片/视频鼠标悬停快捷下载框">悬停下载</button>
@@ -435,10 +437,30 @@
           <div class="setting-row">
             <div class="setting-text">
               <div class="setting-name">视频卡片悬停自动预览播放</div>
-              <div class="setting-hint">鼠标移到侧栏视频缩略图上时极速静音自动播放，支持点击右上角切换声音</div>
+              <div class="setting-hint">鼠标移到侧栏视频缩略图上时极速静音自动播放，支持底边滑鼠扫片与开声</div>
             </div>
             <label class="ios-switch">
               <input id="optHoverAutoplayVideo" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">同图智能去重 & 自动升级原图</div>
+              <div class="setting-hint">自动折叠微博/X/B站/小红书/抖音同图多清晰度缩略图，默认优先下载高清原图</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optDedupeSimilarImages" type="checkbox" />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name">单页应用切换作品自动清空旧列表</div>
+              <div class="setting-hint">在抖音/小红书等 SPA 网页切到新作品时自动清空上一条捕获，防止列表无限堆积</div>
+            </div>
+            <label class="ios-switch">
+              <input id="optAutoClearOnSpaRoute" type="checkbox" />
               <span class="ios-slider"></span>
             </label>
           </div>
@@ -454,6 +476,11 @@
               <option value="200">200 px</option>
             </select>
           </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-title">已屏蔽悬停下载条的网站</div>
+          <div id="hoverDisabledList" class="site-rule-list"></div>
         </div>
 
         <div class="settings-card">
@@ -479,9 +506,10 @@
     <div id="batchDock" class="batch-dock">
       <div id="batchInfo" class="batch-info">已选 0 项</div>
       <div class="batch-actions">
+        <button id="btnBatchZip" class="btn btn-stream" type="button" title="将所选资源无损打包为单个 ZIP 文件一键下载">打包ZIP</button>
         <button id="btnBatchDownload" class="btn btn-primary" type="button">批量下载</button>
-        <button id="btnBatchPng" class="btn" type="button">批量转PNG</button>
-        <button id="btnBatchCopy" class="btn" type="button">复制链接</button>
+        <button id="btnBatchPng" class="btn" type="button">转PNG</button>
+        <button id="btnBatchCopy" class="btn" type="button">复制</button>
         <button id="btnBatchCancel" class="btn" type="button">取消</button>
       </div>
     </div>
@@ -491,7 +519,12 @@
       <div class="modal-card">
         <div class="modal-head">
           <div id="lbTitle" class="modal-title">媒体预览</div>
-          <button id="lbClose" class="icon-btn" type="button" title="关闭">✕</button>
+          <div class="lb-head-actions">
+            <span id="lbIndexBadge" class="tiny-pill" style="display:none;">1/1</span>
+            <button id="lbPrev" class="icon-btn lb-nav-btn" type="button" title="上一项 (←)">‹</button>
+            <button id="lbNext" class="icon-btn lb-nav-btn" type="button" title="下一项 (→)">›</button>
+            <button id="lbClose" class="icon-btn" type="button" title="关闭 (Esc)">✕</button>
+          </div>
         </div>
         <div class="modal-body">
           <div id="lbStage" class="preview-stage"></div>
@@ -535,6 +568,8 @@
   <script src="../shared/audio_protocol.js"></script>
   <script src="../shared/url_cleaner.js"></script>
   <script src="../shared/ua_presets.js"></script>
+  <script src="../shared/media_intel.js"></script>
+  <script src="../shared/zip_builder.js"></script>
   <script src="image_converter.js"></script>
   <script src="m3u8_downloader.js"></script>
   <script src="asset_previewer.js"></script>

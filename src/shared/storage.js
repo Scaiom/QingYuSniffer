@@ -24,7 +24,10 @@
     siteRules: {}, // { [hostname]: UnlockRule }
     showFloatCapsule: true,
     showHoverDownload: true,
+    hoverDisabledHosts: {}, // { [hostname]: true }
     hoverAutoplayVideo: true,
+    dedupeSimilarImages: true,
+    autoClearOnSpaRoute: false,
     openSidePanelOnClick: true,
     hideTinyImages: true,
     tinyThreshold: 64,
@@ -60,6 +63,9 @@
       },
       siteRules: {
         ...(src.siteRules || {})
+      },
+      hoverDisabledHosts: {
+        ...(src.hoverDisabledHosts || {})
       }
     };
   }
